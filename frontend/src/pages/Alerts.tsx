@@ -54,8 +54,9 @@ export function Alerts() {
 
   return (
     <div className="flex flex-col gap-5">
-      <Card title="Scan" right={<span className="text-xs text-muted">{lists.data ? lists.data.groups.map((g) => `${g.name}: ${g.count}`).join(" · ") : "Loading lists…"}</span>}>
+      <Card title="Scan">
         <div className="flex flex-col gap-4">
+          <p className="text-xs text-muted">{lists.data ? lists.data.groups.map((g) => `${g.name}: ${g.count}`).join(" · ") : "Loading lists…"}</p>
           <div className="flex flex-wrap items-center gap-2">
             {GROUPS.map((g) => (
               <button key={g.value} onClick={() => setGroup(g.value)} aria-pressed={group === g.value}

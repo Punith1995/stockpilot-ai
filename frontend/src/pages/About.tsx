@@ -31,14 +31,13 @@ export function About() {
         <Card title="System information">
           <dl className="space-y-3 text-sm">
             <div className="flex justify-between"><dt className="text-muted">Version</dt><dd className="font-semibold">{VERSION}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Data source</dt><dd className="font-semibold">{s ? (s.kite.connected ? "Kite Connect" : "Sample data") : "—"}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">Data source</dt><dd className="font-semibold">{s ? (s.kite.connected ? "Kite Connect (live)" : "Not connected") : "—"}</dd></div>
             <div className="flex justify-between"><dt className="text-muted">Feed status</dt><dd className="font-semibold">{s ? (s.kite.connected ? "Live" : "Not connected") : "—"}</dd></div>
             <div className="flex justify-between"><dt className="text-muted">Market hours</dt><dd className="font-semibold">09:15 – 15:30 IST {s ? (s.marketOpen ? "· open" : "· closed") : ""}</dd></div>
             <div className="flex justify-between"><dt className="text-muted">Last data load</dt><dd className="font-semibold">{s?.marketData.loadedAt ? fmt.time(Date.parse(s.marketData.loadedAt)) : "—"}</dd></div>
             <div className="flex justify-between"><dt className="text-muted">Server started</dt><dd className="font-semibold">{s?.serverStartedAt ? fmt.time(Date.parse(s.serverStartedAt)) : "—"}</dd></div>
             <div className="flex justify-between"><dt className="text-muted">Live trading</dt><dd className="font-semibold">Not available (paper only)</dd></div>
           </dl>
-          {s && <p className="mt-4 text-xs text-muted">{s.note}</p>}
         </Card>
 
         <Card title="Help & resources">

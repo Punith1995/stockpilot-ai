@@ -97,14 +97,13 @@ export function Analysis() {
         </>
       )}
 
-      <Card title="Ranking (daily score)" right={
-        <div className="flex flex-wrap gap-1">
+      <Card title="Ranking (daily score)">
+        <div className="mb-4 flex flex-wrap gap-1">
           {GROUPS.map((g) => (
             <button key={g.value} onClick={() => setGroup(g.value)} aria-pressed={group === g.value}
               className={`rounded-md px-2.5 py-1 text-xs ${group === g.value ? "bg-accent text-white" : "text-muted hover:bg-white/5"}`}>{g.label}</button>
           ))}
         </div>
-      }>
         {ranking.isError ? <ErrorLine error={ranking.error} /> : !ranking.data?.lastRunAt ? (
           <Empty>No daily scan yet. Run a 1D scan on the Alerts page first.</Empty>
         ) : ranking.data.rows.length === 0 ? <Empty>Nothing to rank.</Empty> : (

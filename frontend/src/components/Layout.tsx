@@ -7,11 +7,11 @@ export function Layout() {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div className="flex min-h-full bg-bg">
-      <div className="fixed inset-y-0 left-0 z-30 hidden border-r border-line lg:block"><Sidebar /></div>
+      <div className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-line bg-bg lg:block"><Sidebar /></div>
       {menuOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <button type="button" className="absolute inset-0 bg-black/60" aria-label="Close menu" onClick={() => setMenuOpen(false)} />
-          <div className="absolute inset-y-0 left-0 border-r border-line"><Sidebar onNavigate={() => setMenuOpen(false)} /></div>
+          <div className="absolute inset-y-0 left-0 w-60 border-r border-line bg-bg"><Sidebar onNavigate={() => setMenuOpen(false)} /></div>
         </div>
       )}
       <div className="flex min-h-screen min-w-0 flex-1 flex-col lg:pl-60">

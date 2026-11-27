@@ -7,6 +7,7 @@ import { PaneChart, PriceChart, type Line, type Pane } from "../components/Price
 import type { ChartData } from "../types";
 
 const TFS = ["5m", "15m", "1h", "4h", "1D", "1W"];
+const phone = () => typeof window !== "undefined" && window.innerWidth < 640;
 
 export function Charts() {
   const [params, setParams] = useSearchParams();
@@ -84,11 +85,11 @@ export function Charts() {
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#f5b942]" />EMA 9</span>
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#3b6cf5]" />EMA 21</span>
             </div>
-            <PriceChart candles={d.candles} lines={lines} height={420} />
+            <PriceChart candles={d.candles} lines={lines} height={phone() ? 300 : 420} />
             <div className="mt-4 mb-1 text-xs text-muted">MACD 12, 26, 9</div>
-            <PaneChart candles={d.candles} panes={macdPane} height={150} />
+            <PaneChart candles={d.candles} panes={macdPane} height={phone() ? 120 : 150} />
             <div className="mt-4 mb-1 text-xs text-muted">RSI 14 and its SMA 14 (level 32 marked)</div>
-            <PaneChart candles={d.candles} panes={rsiPane} levels={[32]} height={150} />
+            <PaneChart candles={d.candles} panes={rsiPane} levels={[32]} height={phone() ? 120 : 150} />
           </>
         )}
       </Card>

@@ -31,8 +31,8 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
   };
 
   return (
-    <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 md:px-6">
-      <button type="button" onClick={onMenu} className="rounded-md p-2 text-muted hover:bg-white/5 lg:hidden" aria-label="Open menu"><Icon name="chevron" /></button>
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 md:px-6">
+      <button type="button" onClick={onMenu} className="rounded-md p-2 text-muted hover:bg-white/5 lg:hidden" aria-label="Open menu"><Icon name="menu" /></button>
       <form onSubmit={submit} className="min-w-[200px] flex-1 md:max-w-md">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Open a stock, e.g. RELIANCE" aria-label="Open a stock"
           className="w-full rounded-lg border border-line bg-field px-3 py-2 text-sm outline-none focus:border-accent" />

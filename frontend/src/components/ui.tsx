@@ -17,9 +17,9 @@ export function Card({ title, right, children, className = "" }: { title?: React
   return (
     <section className={`rounded-xl border border-line bg-card p-5 ${className}`}>
       {(title || right) && (
-        <header className="mb-4 flex items-start justify-between gap-3">
-          <div className="min-w-0 text-[15px] font-semibold text-fg">{title}</div>
-          {right && <div className="shrink-0">{right}</div>}
+        <header className="mb-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0 flex-1 text-[15px] font-semibold text-fg">{title}</div>
+          {right && <div className="max-w-full">{right}</div>}
         </header>
       )}
       {children}
