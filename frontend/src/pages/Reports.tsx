@@ -1,127 +1,103 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { fmtIst, fmtMoney, fmtPct } from "../lib/format";
-import type { BacktestResult, PaperReport } from "../types";
-import { Card, Empty, ErrorBox, Tile, btn, input } from "../components/Card";
-import { Pager, usePager } from "../components/Pager";
-import { useDataSource } from "../lib/source";
+import { Button, Card, Empty, Stat, fmt, tone } from "../components/ui";
+import { Icon } from "../components/Icon";
+import { ErrorLine, NotAvailable } from "../components/AdminNote";
+import type { PaperReport } from "../types";
 
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+type Period = "daily" | "weekly" | "monthly";
+
+function downloadCsv(report: PaperReport) {
+  const head = ["Period", "Trades", "Wins", "Losses", "Win rate %", "Gross P/L", "Costs", "Net P/L", "Avg win", "Avg loss", "Max drawdown"];
+  const rows = report.rows.map((r) => [r.label, r.trades, r.wins, r.losses, r.winRate, r.grossPnl, r.costs, r.netPnl, r.avgWin, r.avgLoss, r.maxDrawdown]);
+  const csv = [head, ...rows].map((line) => line.join(",")).join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   const a = document.createElement("a");
-  a.href = url; a.download = name; a.click();
+  a.href = url;
+  a.download = `paper-report-${report.period}.csv`;
+  a.click();
   URL.revokeObjectURL(url);
 }
 
-function downloadBacktestCsv(run: BacktestResult) {
-  const header = "exit_time_ist,symbol,qty,entry,exit,reason,net_pnl,r_multiple,bars_held";
-  const rows = run.trades.map((t) => [new Date(t.exitTime + 19_800_000).toISOString().replace("T", " ").slice(0, 16), t.symbol, t.qty, t.entryPrice, t.exitPrice, t.exitReason, t.netPnl, t.rMultiple, t.barsHeld].join(","));
-  download(`backtest-${run.id}-${run.symbol}.csv`, [header, ...rows].join("\n"));
-}
-
-const tone = (n: number) => (n < 0 ? "text-red-300" : "text-emerald-300");
-
 export function Reports() {
-  const src = useDataSource();
-  const [period, setPeriod] = useState<"daily" | "weekly" | "monthly">("daily");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const qs = new URLSearchParams({ period, ...(from ? { from } : {}), ...(to ? { to } : {}) }).toString();
-  const rep = useQuery({ queryKey: ["reports-paper", qs], queryFn: () => api<PaperReport>(`/reports/paper?${qs}`) });
-  const bt = useQuery({ queryKey: ["backtests"], queryFn: () => api<{ items: BacktestResult[] }>("/backtests") });
-  const runs = [...(bt.data?.items ?? [])].reverse();
-  const pg = usePager([...(rep.data?.rows ?? [])].reverse());
-  const r = rep.data;
-
-  const exportCsv = () => {
-    if (!r) return;
-    const header = "period,trades,wins,losses,win_rate_pct,gross_pnl,costs,net_pnl,avg_win,avg_loss,max_drawdown";
-    const lines = r.rows.map((x) => [x.label, x.trades, x.wins, x.losses, x.winRate, x.grossPnl, x.costs, x.netPnl, x.avgWin, x.avgLoss, x.maxDrawdown].join(","));
-    download(`paper-report-${period}.csv`, [header, ...lines].join("\n"));
-  };
+  const [period, setPeriod] = useState<Period>("monthly");
+  const report = useQuery({ queryKey: ["paper-report", period], queryFn: () => api<PaperReport>(`/reports/paper?period=${period}`) });
+  const t = report.data?.totals;
+  const rows = report.data?.rows ?? [];
+  const maxAbs = Math.max(1, ...rows.map((r) => Math.abs(r.netPnl)));
+  const best = rows.reduce<typeof rows[number] | null>((b, r) => (!b || r.netPnl > b.netPnl ? r : b), null);
+  const worst = rows.reduce<typeof rows[number] | null>((w, r) => (!w || r.netPnl < w.netPnl ? r : w), null);
 
   return (
-    <div className="grid gap-4">
-      <Card title="Report filters · paper trading · IST">
-        <div className="grid gap-3 md:grid-cols-4">
-          <label className="text-sm">Period<select className={`${input} mt-1 w-full`} value={period} onChange={(e) => setPeriod(e.target.value as typeof period)}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
-          <label className="text-sm">From (exit date)<input className={`${input} mt-1 w-full`} type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-          <label className="text-sm">To (exit date)<input className={`${input} mt-1 w-full`} type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-          <div className="flex items-end gap-2">
-            <button className={btn} onClick={exportCsv} disabled={!r?.rows.length}>Download CSV</button>
-            <button className={btn} onClick={() => window.print()}>Print / save as PDF</button>
-          </div>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1">
+          {(["daily", "weekly", "monthly"] as Period[]).map((p) => (
+            <button key={p} onClick={() => setPeriod(p)} aria-pressed={period === p}
+              className={`rounded-md px-3 py-1.5 text-xs capitalize ${period === p ? "bg-accent text-white" : "text-muted hover:bg-white/5"}`}>{p}</button>
+          ))}
+          <span className="px-2 py-1.5 text-xs text-muted">Paper trading only · {report.data?.note ?? ""}</span>
         </div>
-        <p className="mt-2 text-xs text-slate-500">Leave dates empty for all trades. Printing uses the browser's Save as PDF.</p>
-      </Card>
+        <div className="flex gap-2">
+          <Button variant="ghost" disabled={!report.data || rows.length === 0} onClick={() => report.data && downloadCsv(report.data)}><Icon name="download" /> Export CSV</Button>
+          <NotAvailable>Download PDF</NotAvailable>
+        </div>
+      </div>
+      <ErrorLine error={report.error} />
 
-      <ErrorBox error={rep.error ?? bt.error} />
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Tile label="Trades in view" value={r?.totals.trades ?? "—"} />
-        <Tile label="Net P&L" value={fmtMoney(r?.totals.netPnl ?? null)} tone={tone(r?.totals.netPnl ?? 0)} />
-        <Tile label="Win rate" value={r ? fmtPct(r.totals.winRate) : "—"} />
-        <Tile label="Max drawdown" value={fmtMoney(r?.totals.maxDrawdown ?? null)} />
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-5">
+        <Stat icon={<Icon name="chart" />} label="Trades" value={t ? t.trades : "—"} sub={t ? `${t.wins} wins · ${t.losses} losses` : undefined} />
+        <Stat icon={<Icon name="check" />} label="Win rate" value={t ? `${t.winRate.toFixed(1)}%` : "—"} />
+        <Stat icon={<Icon name="file" />} label="Net P/L" value={t ? fmt.signed(t.netPnl) : "—"} subTone={tone(t?.netPnl)} sub={t ? `Costs ${fmt.inr(t.costs)}` : undefined} />
+        <Stat icon={<Icon name="target" />} label="Max drawdown" value={t ? fmt.inr(t.maxDrawdown) : "—"} />
+        <Stat icon={<Icon name="eye" />} label="Open positions" value={report.data ? report.data.risk.openPositions : "—"} sub={report.data ? `Exposure ${fmt.inr(report.data.risk.exposure)}` : undefined} />
       </div>
 
-      <Card title="Risk report · paper account">
-        {r ? (
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <Tile label="Open positions" value={r.risk.openPositions} />
-            <Tile label="Capital at risk" value={fmtMoney(r.risk.capitalAtRisk)} />
-            <Tile label="Open exposure" value={fmtMoney(r.risk.exposure)} />
-            <Tile label="Daily loss limit" value={fmtMoney(r.risk.dailyLossLimit)} />
-            <Tile label="Today's realized" value={fmtMoney(r.risk.todayRealizedPnl)} tone={tone(r.risk.todayRealizedPnl)} />
-            <Tile label="Daily loss limit used" value={fmtPct(r.risk.dailyLossUsedPct)} tone={r.risk.dailyLossUsedPct >= 100 ? "text-red-300" : undefined} />
-          </div>
-        ) : <Empty>Loading risk figures…</Empty>}
-        <p className="mt-2 text-xs text-slate-500">Capital at risk is the rupee loss if every open stop is hit.</p>
-      </Card>
-
-      <Card title={`${period[0].toUpperCase()}${period.slice(1)} report · paper trades`}>
-        {r && !r.rows.length && <Empty>No paper trades in this range. Close a paper position or scan first.</Empty>}
-        {r && r.rows.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead className="text-xs uppercase text-slate-500"><tr><th className="py-2">Period</th><th>Trades</th><th>Wins</th><th>Losses</th><th>Win rate</th><th>Gross P&amp;L</th><th>Charges</th><th>Net P&amp;L</th><th>Avg win</th><th>Avg loss</th><th>Max DD</th></tr></thead>
-              <tbody>
-                {pg.slice.map((x) => (
-                  <tr key={x.label} className="border-t border-slate-800">
-                    <td className="py-1.5 whitespace-nowrap">{x.label}</td><td>{x.trades}</td><td>{x.wins}</td><td>{x.losses}</td><td>{fmtPct(x.winRate)}</td>
-                    <td className={tone(x.grossPnl)}>{fmtMoney(x.grossPnl)}</td><td>{fmtMoney(x.costs)}</td><td className={tone(x.netPnl)}>{fmtMoney(x.netPnl)}</td>
-                    <td>{fmtMoney(x.avgWin)}</td><td>{fmtMoney(x.avgLoss)}</td><td>{fmtMoney(x.maxDrawdown)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <Pager {...pg} />
+      <Card title="Net P/L by period" right={<span className="text-xs text-muted">{best ? `Best ${best.label} ${fmt.signed(best.netPnl)}` : ""}{worst ? ` · Worst ${worst.label} ${fmt.signed(worst.netPnl)}` : ""}</span>}>
+        {rows.length === 0 ? <Empty>No closed paper trades in this period yet.</Empty> : (
+          <div className="flex h-44 items-end gap-2 overflow-x-auto pb-2" role="img" aria-label="Net P/L by period">
+            {rows.map((r) => {
+              const h = Math.max(4, (Math.abs(r.netPnl) / maxAbs) * 140);
+              return (
+                <div key={r.label} className="flex min-w-[36px] flex-1 flex-col items-center justify-end gap-1" title={`${r.label}: ${fmt.signed(r.netPnl)}`}>
+                  <div className={`w-full rounded-t ${r.netPnl >= 0 ? "bg-up/70" : "bg-down/70"}`} style={{ height: h }} />
+                  <span className="text-[10px] text-muted">{r.label}</span>
+                </div>
+              );
+            })}
           </div>
         )}
-        <p className="mt-3 text-xs text-slate-500">{r?.note}</p>
       </Card>
 
-      <Card title={`Backtest reports · ${src.word}`}>
-        <ErrorBox error={bt.error} />
-        {bt.data && !runs.length && <Empty>No backtests yet. Run one on the Backtesting page.</Empty>}
-        {runs.length > 0 && (
+      <Card title="Trade breakdown" right={<span className="text-xs text-muted">{rows.length} rows</span>}>
+        {rows.length === 0 ? <Empty>Nothing to show yet.</Empty> : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead className="text-xs uppercase text-slate-500"><tr><th className="py-2">Run</th><th>Symbol</th><th>Trades</th><th>Win rate</th><th>Net profit</th><th>Max DD</th><th>Walk-forward</th><th></th></tr></thead>
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs text-muted"><tr>
+                <th className="pb-2 font-medium">Period</th><th className="pb-2 text-right font-medium">Trades</th><th className="pb-2 text-right font-medium">Wins</th><th className="pb-2 text-right font-medium">Losses</th><th className="pb-2 text-right font-medium">Win rate</th><th className="pb-2 text-right font-medium">Gross P/L</th><th className="pb-2 text-right font-medium">Costs</th><th className="pb-2 text-right font-medium">Net P/L</th><th className="pb-2 text-right font-medium">Max DD</th>
+              </tr></thead>
               <tbody>
-                {runs.map((x) => (
-                  <tr key={x.id} className="border-t border-slate-800">
-                    <td className="py-1.5">{x.id} · {fmtIst(new Date(x.createdAt).getTime())}</td><td>{x.symbol}</td><td>{x.metrics.trades}</td>
-                    <td>{fmtPct(x.metrics.winRate)}</td><td>{fmtMoney(x.metrics.netProfit)}</td><td>{fmtPct(x.metrics.maxDrawdownPct)}</td>
-                    <td>{x.walkForward ? `OOS ${fmtMoney(x.walkForward.outOfSample.metrics.netProfit)}` : "—"}</td>
-                    <td><button className="text-sky-400 underline" onClick={() => downloadBacktestCsv(x)} disabled={!x.trades.length}>CSV</button></td>
+                {rows.map((r) => (
+                  <tr key={r.label} className="border-t border-line">
+                    <td className="py-2 font-semibold">{r.label}</td>
+                    <td className="py-2 text-right">{r.trades}</td>
+                    <td className="py-2 text-right">{r.wins}</td>
+                    <td className="py-2 text-right">{r.losses}</td>
+                    <td className="py-2 text-right">{r.winRate.toFixed(1)}%</td>
+                    <td className={`py-2 text-right ${tone(r.grossPnl)}`}>{fmt.signed(r.grossPnl)}</td>
+                    <td className="py-2 text-right text-muted">{fmt.inr(r.costs)}</td>
+                    <td className={`py-2 text-right font-semibold ${tone(r.netPnl)}`}>{fmt.signed(r.netPnl)}</td>
+                    <td className="py-2 text-right text-down">{fmt.inr(r.maxDrawdown)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        <p className="mt-3 text-xs text-slate-500">Backtests are in memory and reset on restart. CSV contains trades from the stored run (latest 100).</p>
       </Card>
+
+      <Card title="Saved reports"><p className="text-sm text-muted">Saved and scheduled reports are <NotAvailable /></p></Card>
     </div>
   );
 }

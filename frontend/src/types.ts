@@ -31,7 +31,7 @@ export interface PaperOrder { id: string; symbol: string; status: "PENDING" | "F
 export interface PaperTrade { symbol: string; qty: number; entry: number; exit: number; reason: string; netPnl: number; exitTime: number; costs?: number; entryTime?: number; strategy?: string; entryReason?: string }
 export interface PaperSnapshot { mode: "PAPER"; startCapital: number; cash: number; realizedPnl: number; emergencyStop: boolean; positions: PaperPosition[]; orders: PaperOrder[]; trades: PaperTrade[]; note: string }
 
-export interface AppStatus { mode: string; dataSource: string; liveTrading: string; marketOpen: boolean; kite: { configured: boolean; connected: boolean; tokenSetAt: string | null; note: string }; serverTime: string; serverStartedAt?: string; alertWebhookConfigured?: boolean; note: string }
+export interface AppStatus { mode: string; dataSource: string; liveTrading: string; marketOpen: boolean; kite: { configured: boolean; connected: boolean; tokenSetAt: string | null; note: string }; serverTime: string; serverStartedAt?: string; marketData: { live: boolean; source: string; loadedAt: string | null; symbols: number; universeSize: number; lastError: string | null; minuteDays: number; dailyDays: number }; alertWebhookConfigured?: boolean; note: string }
 export interface BrokerStatus { configured: boolean; connected: boolean; tokenSetAt: string | null; tokenExpiresAt?: string | null; apiKeyMasked?: string | null; note: string }
 export interface RecentError { at: string; status: number; code: string; path: string; message: string }
 
