@@ -3,8 +3,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
-import { ema, sma } from "./lib/indicators";
 import { fmt, tone } from "./components/ui";
+import { useAdmin } from "./lib/store";
 
 function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -17,17 +17,16 @@ function renderAt(path: string) {
   );
 }
 
-describe("indicators", () => {
-  it("EMA seeds with an SMA and leaves early bars empty", () => {
-    const v = ema([1, 2, 3, 4, 5], 3);
-    expect(v[0]).toBeNull();
-    expect(v[1]).toBeNull();
-    expect(v[2]).toBeCloseTo(2, 6);
-  });
-  it("SMA averages the window", () => {
-    expect(sma([1, 2, 3, 4], 2)).toEqual([null, 1.5, 2.5, 3.5]);
-  });
-});
+/** Returns a response shaped for each endpoint the pages read. */
+function mockApi() {
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/index-lists/status")) return json({ loadedAt: null, groups: [], note: "" });
+    if (url.includes("/scans/results")) return json({ timeframe: "1D", group: "all", lastRunAt: null, count: 0, rows: [], state: null });
+    if (url.includes("/scans/status")) return json({ state: null });
+    return json({});
+  }));
+}
 
 describe("formatters", () => {
   it("formats INR and signed values in en-IN style", () => {
@@ -38,16 +37,30 @@ describe("formatters", () => {
   });
 });
 
-describe("App shell", () => {
-  beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "Content-Type": "application/json" } })));
+describe("admin token storage", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  it("saves the token in this browser and removes it", () => {
+    useAdmin.getState().setAdminToken("abc123");
+    expect(window.localStorage.getItem("stockpilot.adminToken")).toBe("abc123");
+    useAdmin.getState().setAdminToken("");
+    expect(window.localStorage.getItem("stockpilot.adminToken")).toBeNull();
+  });
+});
+
+describe("app shell", () => {
+  beforeEach(() => mockApi());
+
+  it("opens the alerts page at the root with its four tabs", async () => {
+    renderAt("/");
+    expect(await screen.findByRole("tablist", { name: "Alert tabs" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /STRONG: EMA \+ MACD/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("tab")).toHaveLength(4);
   });
 
-  it("renders the sidebar navigation and the dashboard", async () => {
-    renderAt("/");
-    expect(await screen.findByText("Total Signals")).toBeInTheDocument();
-    expect(screen.getAllByText("Backtesting").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Watchlist").length).toBeGreaterThan(0);
+  it("shows the analysis page with its search", async () => {
+    renderAt("/analysis");
+    expect(await screen.findByRole("button", { name: "Analyse" })).toBeInTheDocument();
   });
 
   it("shows a not-found message for an unknown route", async () => {
@@ -55,9 +68,11 @@ describe("App shell", () => {
     await waitFor(() => expect(screen.getByText("Page not found.")).toBeInTheDocument());
   });
 
-  it("renders the About disclaimer without a backend", async () => {
-    renderAt("/about");
-    expect(await screen.findByText("Disclaimer")).toBeInTheDocument();
-    expect(screen.getByText(/does not place orders on your behalf/)).toBeInTheDocument();
+  it("removes the old pages from the menu", async () => {
+    renderAt("/");
+    await screen.findByRole("tablist", { name: "Alert tabs" });
+    expect(screen.queryByText("Watchlist")).toBeNull();
+    expect(screen.queryByText("Backtesting")).toBeNull();
+    expect(screen.queryByText("Strategies")).toBeNull();
   });
 });

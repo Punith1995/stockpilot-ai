@@ -1,180 +1,134 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { Button, Card, Empty, Pill, Stat, Toggle, fmt } from "../components/ui";
-import { Icon } from "../components/Icon";
-import { AdminNote, ErrorLine, NotAvailable, useAdminToken } from "../components/AdminNote";
-import type { AlertRuleView, NotificationView } from "../types";
+import { Button, Card, Empty, Pill, fmt, tone } from "../components/ui";
+import { ErrorLine, errorText, useAdminToken } from "../components/AdminNote";
+import type { Group, ListsStatus, ScanRow, ScanRun, TabKey } from "../types";
 
-interface AlertsResp { items: AlertRuleView[]; note: string }
-interface NotesResp { items: NotificationView[] }
-type Feed = "all" | "strategy" | "price";
-type AlertType = AlertRuleView["type"];
+interface ResultsResp { timeframe: string; group: string; lastRunAt: string | null; count: number; rows: ScanRow[]; state: ScanRun | null }
 
-const TYPE_LABEL: Record<AlertType, string> = { PRICE_ABOVE: "Crosses above", PRICE_BELOW: "Crosses below", SIGNAL_BUY: "Strategy BUY" };
-
-/** Start of today in IST, as epoch ms. */
-function startOfTodayIst(): number {
-  const DAY = 86_400_000, IST = 19_800_000;
-  return Math.floor((Date.now() + IST) / DAY) * DAY - IST;
-}
+const TABS: { key: TabKey; title: string; help: string }[] = [
+  { key: "tab1", title: "EMA 9 / 21", help: "EMA 9 crosses above EMA 21, in an uptrend." },
+  { key: "tab2", title: "MACD 12, 26, 9", help: "MACD line crosses above its signal line, in an uptrend." },
+  { key: "tab3", title: "RSI 14 up through 32", help: "RSI moves from below 32 to 32 or above, in an uptrend." },
+  { key: "tab4", title: "STRONG: EMA + MACD", help: "EMA 9/21 cross and MACD cross both happen within 3 candles, in an uptrend." },
+];
+const GROUPS: { value: "all" | Group; label: string }[] = [
+  { value: "all", label: "All" }, { value: "large", label: "Large cap" }, { value: "mid", label: "Mid cap" }, { value: "small", label: "Small cap" },
+];
+const TFS = ["5m", "15m", "1h", "4h", "1D", "1W"];
 
 export function Alerts() {
   const token = useAdminToken();
   const qc = useQueryClient();
-  const [params] = useSearchParams();
-  const [feed, setFeed] = useState<Feed>("all");
-  const [symbol, setSymbol] = useState((params.get("symbol") ?? "RELIANCE").toUpperCase());
-  const [type, setType] = useState<AlertType>("PRICE_ABOVE");
-  const [value, setValue] = useState("");
+  const [tab, setTab] = useState<TabKey>("tab4");
+  const [group, setGroup] = useState<"all" | Group>("all");
+  const [tf, setTf] = useState("1D");
 
-  const alerts = useQuery({ queryKey: ["alerts"], queryFn: () => api<AlertsResp>("/alerts"), refetchInterval: 30_000 });
-  const notes = useQuery({ queryKey: ["notifications"], queryFn: () => api<NotesResp>("/notifications"), refetchInterval: 30_000 });
-
-  const rules = alerts.data?.items ?? [];
-  const ruleById = new Map(rules.map((r) => [r.id, r]));
-  const feedItems = (notes.data?.items ?? [])
-    .filter((n) => {
-      const t = ruleById.get(n.ruleId)?.type;
-      if (feed === "all") return true;
-      if (feed === "strategy") return t === "SIGNAL_BUY";
-      return t === "PRICE_ABOVE" || t === "PRICE_BELOW";
-    })
-    .slice()
-    .reverse();
-
-  const todayStart = startOfTodayIst();
-  const todayCount = (notes.data?.items ?? []).filter((n) => Date.parse(n.at) >= todayStart).length;
-  const strategyActive = rules.filter((r) => r.type === "SIGNAL_BUY" && r.enabled).length;
-  const priceActive = rules.filter((r) => r.type !== "SIGNAL_BUY" && r.enabled).length;
-
-  const invalidate = () => { qc.invalidateQueries({ queryKey: ["alerts"] }); qc.invalidateQueries({ queryKey: ["notifications"] }); };
-
-  const create = useMutation({
-    mutationFn: () => api("/alerts", {
-      method: "POST",
-      adminToken: token,
-      body: type === "SIGNAL_BUY" ? { symbol, type } : { symbol, type, value: Number(value) },
-    }),
-    onSuccess: () => { setValue(""); invalidate(); },
+  const lists = useQuery({ queryKey: ["lists"], queryFn: () => api<ListsStatus>("/index-lists/status"), refetchInterval: 60_000 });
+  const scan = useQuery({
+    queryKey: ["scan-status"],
+    queryFn: () => api<{ state: ScanRun | null }>("/scans/status"),
+    refetchInterval: (q) => (q.state.data?.state?.status === "running" ? 3000 : 30_000),
   });
-  const setEnabled = useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api(`/alerts/${id}`, { method: "PUT", body: { enabled }, adminToken: token }),
-    onSuccess: invalidate,
-  });
-  const remove = useMutation({
-    mutationFn: (id: string) => api(`/alerts/${id}`, { method: "DELETE", adminToken: token }),
-    onSuccess: invalidate,
-  });
-  const check = useMutation({
-    mutationFn: () => api("/alerts/check", { method: "POST", adminToken: token }),
-    onSuccess: invalidate,
+  const results = useQuery({
+    queryKey: ["scan-results", tf, group],
+    queryFn: () => api<ResultsResp>(`/scans/results?timeframe=${tf}${group === "all" ? "" : `&group=${group}`}`),
+    refetchInterval: scan.data?.state?.status === "running" ? 5000 : false,
   });
 
-  const canCreate = Boolean(token) && /^[A-Z0-9&-]{1,20}$/.test(symbol) && (type === "SIGNAL_BUY" || Number(value) > 0);
+  const start = useMutation({
+    mutationFn: () => api<ScanRun>("/scans", { method: "POST", body: { group: group === "all" ? "all" : group, timeframe: tf }, adminToken: token }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["scan-status"] }),
+  });
+  const cancel = useMutation({
+    mutationFn: () => api("/scans/cancel", { method: "POST", adminToken: token }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["scan-status"] }),
+  });
+
+  const run = scan.data?.state;
+  const running = run?.status === "running";
+  const rows = (results.data?.rows ?? []).filter((r) => r.tabs[tab].fired);
+  const active = TABS.find((t) => t.key === tab)!;
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted">Strategy signals, price levels and system notices in one feed.</p>
-        <div className="flex gap-2">
-          <NotAvailable>Mark all as read</NotAvailable>
-          <Button variant="ghost" disabled={!token || check.isPending} onClick={() => check.mutate()}>Check now</Button>
-        </div>
-      </div>
-      <AdminNote />
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-        <Stat icon={<Icon name="bell" />} label="Alerts today" value={notes.data ? todayCount : "—"} sub="Since midnight IST" />
-        <Stat icon={<Icon name="check" />} label="Unread" value="—" sub={<NotAvailable>Not tracked yet</NotAvailable>} />
-        <Stat icon={<Icon name="target" />} label="Strategy alerts" value={alerts.data ? strategyActive : "—"} sub="Active" />
-        <Stat icon={<Icon name="chart" />} label="Price alerts" value={alerts.data ? priceActive : "—"} sub="Active" />
-      </div>
-
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <Card title="Feed" right={
-          <div className="flex gap-1">
-            {(["all", "strategy", "price"] as Feed[]).map((f) => (
-              <button key={f} onClick={() => setFeed(f)} aria-pressed={feed === f}
-                className={`rounded-md px-2.5 py-1 text-xs capitalize ${feed === f ? "bg-accent text-white" : "text-muted hover:bg-white/5"}`}>{f === "all" ? "All" : f === "strategy" ? "Strategy signals" : "Price alerts"}</button>
+      <Card title="Scan" right={<span className="text-xs text-muted">{lists.data ? lists.data.groups.map((g) => `${g.name}: ${g.count}`).join(" · ") : "Loading lists…"}</span>}>
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {GROUPS.map((g) => (
+              <button key={g.value} onClick={() => setGroup(g.value)} aria-pressed={group === g.value}
+                className={`rounded-md px-3 py-1.5 text-xs ${group === g.value ? "bg-accent text-white" : "text-muted hover:bg-white/5"}`}>{g.label}</button>
+            ))}
+            <span className="mx-2 h-5 w-px bg-line" />
+            {TFS.map((t) => (
+              <button key={t} onClick={() => setTf(t)} aria-pressed={tf === t}
+                className={`rounded-md px-2.5 py-1.5 text-xs ${tf === t ? "bg-accent text-white" : "text-muted hover:bg-white/5"}`}>{t}</button>
             ))}
           </div>
-        }>
-          {notes.isError ? <ErrorLine error={notes.error} /> : feedItems.length === 0 ? <Empty>No alerts yet. Create a price alert or turn on a strategy alert.</Empty> : (
-            <ul className="divide-y divide-line">
-              {feedItems.map((n, i) => {
-                const rule = ruleById.get(n.ruleId);
-                return (
-                  <li key={`${n.at}-${i}`} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Pill tone={rule?.type === "SIGNAL_BUY" ? "up" : "blue"}>{rule ? (rule.type === "SIGNAL_BUY" ? "Strategy" : "Price") : "Alert"}</Pill>
-                        <span className="font-semibold">{n.symbol}</span>
-                        <span className="text-xs text-muted">{fmt.time(Date.parse(n.at))}</span>
-                      </div>
-                      <p className="mt-1 text-sm text-muted">{n.message}</p>
-                    </div>
-                    {n.delivery === "NOT_CONFIGURED" && <span className="shrink-0 text-xs text-muted">In-app only</span>}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {alerts.data && <p className="mt-4 text-xs text-muted">{alerts.data.note}</p>}
-        </Card>
-
-        <div className="flex flex-col gap-5">
-          <Card title="New price alert">
-            <form className="flex flex-col gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); if (canCreate) create.mutate(); }}>
-              <label className="flex flex-col gap-1"><span className="text-xs text-muted">Symbol</span>
-                <input value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} className="rounded-md border border-line bg-field px-3 py-2 outline-none focus:border-accent" /></label>
-              <label className="flex flex-col gap-1"><span className="text-xs text-muted">Condition</span>
-                <select value={type} onChange={(e) => setType(e.target.value as AlertType)} className="rounded-md border border-line bg-field px-3 py-2 outline-none focus:border-accent">
-                  <option value="PRICE_ABOVE">Crosses above</option>
-                  <option value="PRICE_BELOW">Crosses below</option>
-                  <option value="SIGNAL_BUY">Strategy BUY (scanner rule)</option>
-                </select></label>
-              {type !== "SIGNAL_BUY" && (
-                <label className="flex flex-col gap-1"><span className="text-xs text-muted">Price (₹)</span>
-                  <input type="number" min="0" step="0.05" value={value} onChange={(e) => setValue(e.target.value)} className="rounded-md border border-line bg-field px-3 py-2 outline-none focus:border-accent" /></label>
-              )}
-              <div className="flex items-center justify-between text-xs text-muted">
-                <span>Notify via</span>
-                <span>In-app only</span>
-              </div>
-              <Button type="submit" disabled={!canCreate || create.isPending}>Create alert</Button>
-              {!token && <p className="text-xs text-muted">Add the admin token in Settings to create alerts.</p>}
-              <ErrorLine error={create.error} />
-            </form>
-          </Card>
-
-          <Card title="Active alerts" right={<span className="text-xs text-muted">{rules.length} / 50</span>}>
-            {alerts.isError ? <ErrorLine error={alerts.error} /> : rules.length === 0 ? <Empty>No alerts yet.</Empty> : (
-              <ul className="divide-y divide-line">
-                {rules.map((r) => {
-                  const dist = r.currentValue && r.value ? ((r.value - r.currentValue) / r.currentValue) * 100 : null;
-                  return (
-                    <li key={r.id} className="flex items-center justify-between gap-3 py-3">
-                      <div className="min-w-0">
-                        <div className="font-semibold">{r.symbol}</div>
-                        <div className="text-xs text-muted">
-                          {r.type === "SIGNAL_BUY" ? "Strategy BUY" : `${TYPE_LABEL[r.type]} ₹${fmt.inr(r.value)}`}
-                          {dist !== null && r.type !== "SIGNAL_BUY" && <> · {Math.abs(dist).toFixed(1)}% away</>}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Toggle label={`Enable alert ${r.id}`} checked={r.enabled} onChange={(v) => setEnabled.mutate({ id: r.id, enabled: v })} />
-                        <button type="button" aria-label={`Delete alert ${r.id}`} disabled={!token} onClick={() => remove.mutate(r.id)}
-                          className="rounded-md p-1.5 text-muted hover:bg-white/5 hover:text-down disabled:opacity-40"><Icon name="x" /></button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button disabled={!token || running || start.isPending} onClick={() => start.mutate()}>{running ? "Scanning…" : `Run ${tf} scan`}</Button>
+            {running && <Button variant="ghost" disabled={!token} onClick={() => cancel.mutate()}>Stop</Button>}
+            {run && (
+              <span className="text-xs text-muted">
+                {run.status === "running" ? `Scanning ${run.done} / ${run.total} (${run.failed} skipped)` : `Last scan: ${run.status}, ${run.done} / ${run.total} stocks${run.failed ? `, ${run.failed} skipped` : ""}`}
+                {run.error ? ` · ${run.error}` : ""}
+              </span>
             )}
-          </Card>
+            {!token && <span className="text-xs text-amber">Add the admin token in Settings to run a scan.</span>}
+          </div>
+          <ErrorLine error={start.error ?? cancel.error} />
+          {start.isError && <p className="text-xs text-down">{errorText(start.error)}</p>}
+          {lists.data?.groups.some((g) => g.error) && (
+            <ul className="text-xs text-amber">{lists.data.groups.filter((g) => g.error).map((g) => <li key={g.group}>{g.error}</li>)}</ul>
+          )}
         </div>
+      </Card>
+
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Alert tabs">
+        {TABS.map((t) => {
+          const count = (results.data?.rows ?? []).filter((r) => r.tabs[t.key].fired).length;
+          return (
+            <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
+              className={`flex items-center gap-2 rounded-lg border px-4 py-2 text-sm ${tab === t.key ? "border-accent bg-accent/15 text-[#7aa2ff]" : "border-line text-muted hover:bg-white/5"} ${t.key === "tab4" ? "font-semibold" : ""}`}>
+              {t.title}
+              <span className="rounded-md bg-white/10 px-1.5 text-xs">{count}</span>
+            </button>
+          );
+        })}
       </div>
+
+      <Card title={<span className="flex items-center gap-2">{active.title} {active.key === "tab4" && <Pill tone="amber">Strong</Pill>}</span>} right={<span className="text-xs text-muted">{tf} · {results.data ? `${results.data.count} stocks scanned` : ""}</span>}>
+        <p className="mb-4 text-sm text-muted">{active.help} Every alert needs an uptrend: EMA 9 above EMA 21, and price above EMA 21.</p>
+        {results.isError ? <ErrorLine error={results.error} /> : !results.data?.lastRunAt ? (
+          <Empty>No {tf} scan yet. {token ? "Run a scan above." : "Add the admin token in Settings, then run a scan."}</Empty>
+        ) : rows.length === 0 ? (
+          <Empty>No {active.title} alerts on the last {tf} scan.</Empty>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs text-muted">
+                <tr><th className="pb-2 font-medium">Stock</th><th className="pb-2 font-medium">Cap</th><th className="pb-2 text-right font-medium">Close</th><th className="pb-2 text-right font-medium">Change</th><th className="pb-2 font-medium">Signal time (IST)</th><th className="pb-2 font-medium">Daily score</th><th className="pb-2 text-right font-medium"></th></tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.symbol} className="border-t border-line">
+                    <td className="py-2.5 font-semibold">{r.symbol}</td>
+                    <td className="py-2.5 text-muted capitalize">{r.group} cap</td>
+                    <td className="py-2.5 text-right">{fmt.inr(r.close)}</td>
+                    <td className={`py-2.5 text-right ${tone(r.changePct)}`}>{fmt.pct(r.changePct)}</td>
+                    <td className="py-2.5 text-muted">{r.tabs[tab].at ? fmt.time(r.tabs[tab].at!) : "—"}</td>
+                    <td className="py-2.5">{r.daily ? <span className={r.daily.label === "Strong" ? "text-up" : r.daily.label === "Weak" ? "text-down" : "text-muted"}>{r.daily.label} {r.daily.score}/{r.daily.max}</span> : "—"}</td>
+                    <td className="py-2.5 text-right"><Link to={`/charts?symbol=${r.symbol}&tf=${tf}`} className="rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:bg-white/5">Chart</Link></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
     </div>
   );
 }
+

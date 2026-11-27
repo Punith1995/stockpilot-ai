@@ -78,3 +78,17 @@ export interface SimpleCompareResponse { source: string; symbol: string; ranking
 
 export interface PaperReportRow { label: string; trades: number; wins: number; losses: number; winRate: number; grossPnl: number; costs: number; netPnl: number; avgWin: number; avgLoss: number; maxDrawdown: number }
 export interface PaperReport { period: "daily" | "weekly" | "monthly"; rows: PaperReportRow[]; totals: PaperReportRow; risk: { openPositions: number; capitalAtRisk: number; exposure: number; dailyLossLimit: number; todayRealizedPnl: number; dailyLossUsedPct: number }; note: string }
+
+/** Alert tabs and signals from the backend (signals module). */
+export type TabKey = "tab1" | "tab2" | "tab3" | "tab4";
+export interface TabStatus { fired: boolean; at: number | null }
+export interface Snapshot { time: number; close: number; changePct: number | null; ema9: number | null; ema21: number | null; macd: number | null; signal: number | null; histogram: number | null; rsi14: number | null; rsiSma14: number | null; uptrend: boolean }
+export interface Check { label: string; pass: boolean }
+export interface TechScore { score: number; max: number; label: "Strong" | "Moderate" | "Weak"; checks: Check[] }
+export type Group = "large" | "mid" | "small";
+export interface ScanRun { id: string; timeframe: string; groups: Group[]; status: "running" | "done" | "cancelled" | "failed"; total: number; done: number; failed: number; startedAt: string; finishedAt: string | null; error: string | null }
+export interface ScanRow { symbol: string; group: Group; timeframe: string; time: number; close: number; changePct: number | null; tabs: Record<TabKey, TabStatus>; latest: Snapshot; daily: TechScore | null; weekly: TechScore | null }
+export interface ListsStatus { loadedAt: string | null; groups: { group: Group; name: string; count: number; error: string | null }[]; note: string }
+export interface ChartData { symbol: string; timeframe: string; group: Group | null; lastClosedIndex: number; candles: Candle[]; ema9: (number | null)[]; ema21: (number | null)[]; macd: (number | null)[]; macdSignal: (number | null)[]; macdHist: (number | null)[]; rsi14: (number | null)[]; rsiSma14: (number | null)[] }
+export interface AnalysisView { symbol: string; group: Group | null; daily: { timeframe: string; latest?: Snapshot; score?: TechScore | null; tabs?: Record<TabKey, TabStatus>; error?: string }; weekly: { timeframe: string; latest?: Snapshot; score?: TechScore | null; tabs?: Record<TabKey, TabStatus>; error?: string }; verdict: { swing: string; longTerm: string }; fundamentals: { available: boolean; note: string } }
+export interface RankRow { symbol: string; group: Group; close: number; changePct: number | null; dailyScore: number; dailyLabel: string; weeklyScore: number; weeklyLabel: string; alerts: string[] }

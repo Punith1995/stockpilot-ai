@@ -43,6 +43,9 @@ export class MarketData {
   label(): "KITE" | "SAMPLE" { return this.live ? "KITE" : "SAMPLE"; }
   private coreLoaded(): boolean { return [...CORE].every((s) => this.stocks.has(s)); }
 
+  /** True once the stock's candles are cached. */
+  hasLoaded(symbol: string): boolean { return this.stocks.has(symbol); }
+
   /** Symbols a request may name: the NSE list when live, otherwise the sample five. */
   isKnown(symbol: string): boolean {
     if (this.kite.status().connected && this.kiteData.instrumentCount > 0) return Boolean(this.kiteData.instrument(symbol));
