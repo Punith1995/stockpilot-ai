@@ -11,7 +11,7 @@ interface ResultsResp { timeframe: string; group: string; lastRunAt: string | nu
 const TABS: { key: TabKey; title: string; help: string }[] = [
   { key: "tab1", title: "EMA 9 / 21", help: "EMA 9 crosses above EMA 21, in an uptrend." },
   { key: "tab2", title: "MACD 12, 26, 9", help: "MACD line crosses above its signal line, in an uptrend." },
-  { key: "tab3", title: "RSI 14 up through 32", help: "RSI moves from below 32 to 32 or above, in an uptrend." },
+  { key: "tab3", title: "RSI 14 crosses SMA 14", help: "RSI(14) crosses above its SMA(14) while RSI is at or above 32, in an uptrend." },
   { key: "tab4", title: "STRONG: EMA + MACD", help: "EMA 9/21 cross and MACD cross both happen within 3 candles, in an uptrend." },
 ];
 const GROUPS: { value: "all" | Group; label: string }[] = [

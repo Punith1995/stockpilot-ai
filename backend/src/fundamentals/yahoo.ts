@@ -101,18 +101,38 @@ export class YahooFundamentals {
     return data;
   }
 
-  /** Yahoo needs a cookie and a crumb (a short token) before the summary endpoint answers. Both are cached for an hour. */
+  /**
+   * Yahoo needs a cookie and then a crumb (a short token) before the summary endpoint answers.
+   * Tries the known cookie hosts and crumb hosts in turn, and reports the real HTTP status when all fail.
+   */
   private async session(): Promise<{ cookie: string; crumb: string }> {
     if (this.cookie && this.crumb && Date.now() - this.crumbAt < 60 * 60_000) return { cookie: this.cookie, crumb: this.crumb };
-    const first = await this.fetchImpl("https://fc.yahoo.com", { headers: { "User-Agent": UA }, redirect: "manual", signal: AbortSignal.timeout(15_000) });
-    const setCookie = (first.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
-    const cookie = setCookie.map((c) => c.split(";")[0]).join("; ");
-    const second = await this.fetchImpl("https://query2.finance.yahoo.com/v1/test/getcrumb", { headers: { "User-Agent": UA, Cookie: cookie }, signal: AbortSignal.timeout(15_000) });
-    const crumb = (await second.text()).trim();
-    if (!second.ok || !crumb || crumb.includes("<")) throw new AppError(502, "FUNDAMENTALS_UNAVAILABLE", "Could not start a session with Yahoo Finance");
-    this.cookie = cookie;
-    this.crumb = crumb;
-    this.crumbAt = Date.now();
-    return { cookie, crumb };
+    const problems: string[] = [];
+    const cookieSources = ["https://fc.yahoo.com", "https://finance.yahoo.com/quote/RELIANCE.NS"];
+    const crumbHosts = ["https://query2.finance.yahoo.com", "https://query1.finance.yahoo.com"];
+    for (const src of cookieSources) {
+      let cookie = "";
+      try {
+        const res = await this.fetchImpl(src, { headers: { "User-Agent": UA, Accept: "text/html,*/*" }, redirect: "manual", signal: AbortSignal.timeout(15_000) });
+        const setCookie = (res.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
+        cookie = setCookie.map((c) => c.split(";")[0]).filter(Boolean).join("; ");
+        if (!cookie) problems.push(`${src}: no cookie (HTTP ${res.status})`);
+      } catch (e) { problems.push(`${src}: ${(e as Error).message}`); continue; }
+      if (!cookie) continue;
+      for (const host of crumbHosts) {
+        try {
+          const res = await this.fetchImpl(`${host}/v1/test/getcrumb`, { headers: { "User-Agent": UA, Accept: "text/plain,*/*", Cookie: cookie }, signal: AbortSignal.timeout(15_000) });
+          const crumb = (await res.text()).trim();
+          if (res.ok && crumb && !crumb.includes("<") && crumb.length < 60) {
+            this.cookie = cookie;
+            this.crumb = crumb;
+            this.crumbAt = Date.now();
+            return { cookie, crumb };
+          }
+          problems.push(`${host} getcrumb: HTTP ${res.status}`);
+        } catch (e) { problems.push(`${host} getcrumb: ${(e as Error).message}`); }
+      }
+    }
+    throw new AppError(502, "FUNDAMENTALS_UNAVAILABLE", `Yahoo Finance session failed (${problems.join("; ")})`);
   }
 }

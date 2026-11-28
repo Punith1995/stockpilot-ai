@@ -4,7 +4,7 @@
  *  Uptrend (required by every alert): EMA 9 > EMA 21 AND close > EMA 21 on the candle that fires.
  *  Tab 1: EMA 9 crosses above EMA 21 (uptrend).
  *  Tab 2: MACD line (12, 26) crosses above its 9-period signal line (uptrend).
- *  Tab 3: RSI(14) moves from below 32 to 32 or above (uptrend). RSI SMA(14) is shown alongside.
+ *  Tab 3: RSI(14) crosses above its SMA(14) while RSI is at or above 32 (uptrend).
  *  Tab 4 (strong): Tab 1 and Tab 2 both fire within the last 3 candles, the second one completing on this candle (uptrend).
  */
 import { crossedAbove, ema, macd, rsi, type Series } from "../indicators/index.js";
@@ -75,8 +75,8 @@ export function eventsFor(f: Frame): Events {
     const up = uptrendAt(f, i);
     tab1.push(crossedAbove(f.ema9, f.ema21, i) && up);
     tab2.push(crossedAbove(f.macdLine, f.macdSignal, i) && up);
-    const r0 = i >= 1 ? f.rsi14[i - 1] : null, r1 = f.rsi14[i];
-    tab3.push(r0 != null && r1 != null && r0 < RSI_LEVEL && r1 >= RSI_LEVEL && up);
+    const r1 = f.rsi14[i];
+    tab3.push(crossedAbove(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_LEVEL && up);
   }
   const anyIn = (arr: boolean[], i: number) => { for (let j = Math.max(0, i - WINDOW + 1); j <= i; j++) if (arr[j]) return true; return false; };
   for (let i = 0; i < n; i++) {

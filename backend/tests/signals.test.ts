@@ -28,8 +28,8 @@ describe("alert tabs", () => {
     expect(eventsFor(f).tab2[2]).toBe(true);
   });
 
-  it("tab 3 fires when RSI moves from below 32 to 32 or above", () => {
-    const f = frame({ closes: [10, 10, 12, 13, 14], ema9: n(8, 9, 10, 11, 12), ema21: n(9, 9.5, 9.8, 10.5, 11), rsi14: n(40, 31, 33, 35, 36) });
+  it("tab 3 fires when RSI crosses above its SMA while RSI is at least 32, in an uptrend", () => {
+    const f = frame({ closes: [10, 10, 12, 13, 14], ema9: n(8, 9, 10, 11, 12), ema21: n(9, 9.5, 9.8, 10.5, 11), rsi14: n(40, 31, 33, 35, 36), rsiSma14: n(38, 35, 32, 36, 37) });
     expect(eventsFor(f).tab3).toEqual([false, false, true, false, false]);
   });
 

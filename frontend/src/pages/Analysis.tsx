@@ -6,7 +6,7 @@ import { Card, Empty, Pill, fmt, tone } from "../components/ui";
 import { ErrorLine } from "../components/AdminNote";
 import type { AnalysisView, Group, RankRow, Snapshot, TechScore, TabKey, TabStatus } from "../types";
 
-const ALERT_NAMES: Record<TabKey, string> = { tab1: "EMA 9/21", tab2: "MACD", tab3: "RSI 32", tab4: "STRONG" };
+const ALERT_NAMES: Record<TabKey, string> = { tab1: "EMA 9/21", tab2: "MACD", tab3: "RSI SMA", tab4: "STRONG" };
 const GROUPS: { value: "all" | Group; label: string }[] = [{ value: "all", label: "All" }, { value: "large", label: "Large cap" }, { value: "mid", label: "Mid cap" }, { value: "small", label: "Small cap" }];
 
 function Panel({ title, snap, score, tabs, error }: { title: string; snap?: Snapshot; score?: TechScore | null; tabs?: Record<TabKey, TabStatus>; error?: string }) {
