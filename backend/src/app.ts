@@ -16,6 +16,7 @@ import { KiteHistorical } from "./data/kite-historical.js";
 import { MarketData } from "./data/market.js";
 import { IndexLists } from "./signals/index-lists.js";
 import { Scanner } from "./signals/scanner.js";
+import { ScanScheduler } from "./signals/scheduler.js";
 import { createSignalsRouter } from "./routes/signals.js";
 
 export function createApp(env: Env) {
@@ -30,6 +31,8 @@ export function createApp(env: Env) {
   const lists = new IndexLists();
   if (process.env.NODE_ENV !== "test") lists.start(); // no network download during tests
   const scanner = new Scanner(market, lists);
+  const scheduler = new ScanScheduler(scanner, market);
+  if (process.env.NODE_ENV !== "test" && process.env.AUTO_SCAN !== "false") scheduler.start();
   const bars = (sym: string, days = 30) => market.bars(sym, days);
   app.disable("x-powered-by");
   app.set("trust proxy", 1); // Render sits behind a proxy
@@ -59,5 +62,5 @@ export function createApp(env: Env) {
   app.use("/api/v1", createSignalsRouter({ env, market, lists, scanner }));
   app.use((_req, res) => res.status(404).json({ error: { code: "NOT_FOUND", message: "No such endpoint" } }));
   app.use(errorHandler);
-  return { app, paper, kite, audit, market, lists, scanner };
+  return { app, paper, kite, audit, market, lists, scanner, scheduler };
 }

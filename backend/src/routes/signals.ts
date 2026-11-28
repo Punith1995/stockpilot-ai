@@ -4,19 +4,30 @@ import type { Env } from "../config/env.js";
 import type { MarketData } from "../data/market.js";
 import type { IndexLists, Group } from "../signals/index-lists.js";
 import { Scanner } from "../signals/scanner.js";
-import { candlesFor, loadedCandles, TIMEFRAMES, type Timeframe } from "../signals/timeframes.js";
+import { candlesFor, loadedCandles, SCAN_TIMEFRAMES, type Timeframe } from "../signals/timeframes.js";
 import { computeFrame, eventsFor, lastClosedIndex, MIN_BARS, snapshotAt, tabStatus, technicalScore } from "../signals/evaluate.js";
 import { requireAdmin } from "./middleware.js";
+import { YahooFundamentals, type Fundamentals } from "../fundamentals/yahoo.js";
+import { scoreFundamentals, type FundScore } from "../fundamentals/score.js";
 
 export interface SignalDeps { env: Env; market: MarketData; lists: IndexLists; scanner: Scanner }
 
 const symbolParam = z.string().regex(/^[A-Z0-9&-]{1,20}$/);
-const tfParam = z.enum(TIMEFRAMES);
+const tfParam = z.enum(SCAN_TIMEFRAMES);
 const groupParam = z.enum(["large", "mid", "small"]);
 
 export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps): Router {
   const r = Router();
   const admin = requireAdmin(env.ADMIN_TOKEN);
+  const fundamentals = new YahooFundamentals();
+  const fundamentalsFor = async (sym: string): Promise<{ data: Fundamentals; score: FundScore } | { error: string }> => {
+    try {
+      const data = await fundamentals.get(sym);
+      return { data, score: scoreFundamentals(data) };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : "Fundamentals unavailable" };
+    }
+  };
   const weeklyCandles = async (sym: string) => {
     await loadedCandles(market, sym, "1D"); // makes sure the stock is loaded
     return candlesFor(market, sym, "1W");
@@ -33,12 +44,9 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
 
   r.post("/scans", admin, (req, res, next) => {
     try {
-      const body = z.object({
-        group: z.enum(["large", "mid", "small", "all"]).default("all"),
-        timeframe: tfParam.default("1D"),
-      }).parse(req.body ?? {});
+      const body = z.object({ group: z.enum(["large", "mid", "small", "all"]).default("all") }).parse(req.body ?? {});
       const groups: Group[] = body.group === "all" ? ["large", "mid", "small"] : [body.group];
-      res.status(202).json(scanner.start(groups, body.timeframe));
+      res.status(202).json(scanner.start(groups, "manual"));
     } catch (e) { next(e); }
   });
 
@@ -58,7 +66,7 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
   r.get("/chart-data/:symbol", async (req, res, next) => {
     try {
       const sym = symbolParam.parse(req.params.symbol);
-      const tf: Timeframe = z.enum(TIMEFRAMES).parse(req.query.timeframe ?? "1D") as Timeframe;
+      const tf: Timeframe = z.enum(SCAN_TIMEFRAMES).parse(req.query.timeframe ?? "1D") as Timeframe;
       const candles = await loadedCandles(market, sym, tf);
       const f = computeFrame(candles);
       const from = Math.max(0, candles.length - 300);
@@ -93,6 +101,15 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
   });
 
   /** Technical analysis for one stock on daily and weekly bars. Fundamentals are not available from Kite. */
+  r.get("/fundamentals/:symbol", async (req, res, next) => {
+    try {
+      const sym = symbolParam.parse(req.params.symbol);
+      const f = await fundamentalsFor(sym);
+      if ("error" in f) return res.status(502).json({ error: { code: "FUNDAMENTALS_UNAVAILABLE", message: f.error } });
+      res.json({ ...f.data, score: f.score });
+    } catch (e) { next(e); }
+  });
+
   r.get("/technicals/:symbol", async (req, res, next) => {
     try {
       const sym = symbolParam.parse(req.params.symbol);
@@ -113,18 +130,20 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
       const weekly = await build("1W");
       const dailyScore = "score" in daily ? daily.score : null;
       const weeklyScore = "score" in weekly ? weekly.score : null;
+      const fund = await fundamentalsFor(sym);
+      const fundScore = "score" in fund ? fund.score : null;
+      const longTermBase = weeklyScore ? `${weeklyScore.label} (${weeklyScore.score}/${weeklyScore.max} on weekly)` : "Not enough data";
       res.json({
         symbol: sym,
         group: lists.groupOf(sym),
         daily, weekly,
         verdict: {
           swing: dailyScore ? `${dailyScore.label} (${dailyScore.score}/${dailyScore.max} on daily)` : "Not enough data",
-          longTerm: weeklyScore ? `${weeklyScore.label} (${weeklyScore.score}/${weeklyScore.max} on weekly)` : "Not enough data",
+          longTerm: fundScore ? `${fundScore.label} fundamentals (${fundScore.score}/${fundScore.max}); technicals ${longTermBase}` : `${longTermBase}; fundamentals unavailable`,
         },
-        fundamentals: {
-          available: false,
-          note: "Fundamentals (earnings, debt, return on equity, valuation) are not available: Kite does not provide them and no fundamentals source is connected. This page shows technicals only.",
-        },
+        fundamentals: "data" in fund
+          ? { available: true, source: fund.data.source, fetchedAt: fund.data.fetchedAt, score: fund.score }
+          : { available: false, note: `Fundamentals unavailable: ${fund.error}. Kite does not provide fundamentals.` },
       });
     } catch (e) { next(e); }
   });

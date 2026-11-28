@@ -6,7 +6,7 @@ import { Card, Empty, Pill, fmt, tone } from "../components/ui";
 import { PaneChart, PriceChart, type Line, type Pane } from "../components/PriceChart";
 import type { ChartData } from "../types";
 
-const TFS = ["5m", "15m", "1h", "4h", "1D", "1W"];
+const TFS = ["15m", "1h", "1D"];
 const phone = () => typeof window !== "undefined" && window.innerWidth < 640;
 
 export function Charts() {

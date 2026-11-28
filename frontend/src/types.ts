@@ -86,9 +86,18 @@ export interface Snapshot { time: number; close: number; changePct: number | nul
 export interface Check { label: string; pass: boolean }
 export interface TechScore { score: number; max: number; label: "Strong" | "Moderate" | "Weak"; checks: Check[] }
 export type Group = "large" | "mid" | "small";
-export interface ScanRun { id: string; timeframe: string; groups: Group[]; status: "running" | "done" | "cancelled" | "failed"; total: number; done: number; failed: number; startedAt: string; finishedAt: string | null; error: string | null }
+export interface ScanRun { id: string; trigger: "manual" | "auto"; timeframes: string[]; groups: Group[]; status: "running" | "done" | "cancelled" | "failed"; total: number; done: number; failed: number; startedAt: string; finishedAt: string | null; error: string | null }
 export interface ScanRow { symbol: string; group: Group; timeframe: string; time: number; close: number; changePct: number | null; tabs: Record<TabKey, TabStatus>; latest: Snapshot; daily: TechScore | null; weekly: TechScore | null }
 export interface ListsStatus { loadedAt: string | null; groups: { group: Group; name: string; count: number; error: string | null }[]; note: string }
 export interface ChartData { symbol: string; timeframe: string; group: Group | null; lastClosedIndex: number; candles: Candle[]; ema9: (number | null)[]; ema21: (number | null)[]; macd: (number | null)[]; macdSignal: (number | null)[]; macdHist: (number | null)[]; rsi14: (number | null)[]; rsiSma14: (number | null)[] }
-export interface AnalysisView { symbol: string; group: Group | null; daily: { timeframe: string; latest?: Snapshot; score?: TechScore | null; tabs?: Record<TabKey, TabStatus>; error?: string }; weekly: { timeframe: string; latest?: Snapshot; score?: TechScore | null; tabs?: Record<TabKey, TabStatus>; error?: string }; verdict: { swing: string; longTerm: string }; fundamentals: { available: boolean; note: string } }
+export interface AnalysisView { symbol: string; group: Group | null; daily: { timeframe: string; latest?: Snapshot; score?: TechScore | null; tabs?: Record<TabKey, TabStatus>; error?: string }; weekly: { timeframe: string; latest?: Snapshot; score?: TechScore | null; tabs?: Record<TabKey, TabStatus>; error?: string }; verdict: { swing: string; longTerm: string }; fundamentals: FundamentalsView }
+
+export interface FundCheck { label: string; value: string; pass: boolean | null }
+export interface FundamentalsView {
+  available: boolean; note?: string; source?: string; fetchedAt?: string;
+  marketCapCr?: number | null; trailingPE?: number | null; forwardPE?: number | null; priceToBook?: number | null;
+  dividendYieldPct?: number | null; roePct?: number | null; debtToEquity?: number | null; profitMarginPct?: number | null;
+  revenueGrowthPct?: number | null; earningsGrowthPct?: number | null; freeCashFlowCr?: number | null; recommendation?: string | null;
+  score?: { score: number; known: number; max: number; label: string; checks: FundCheck[] };
+}
 export interface RankRow { symbol: string; group: Group; close: number; changePct: number | null; dailyScore: number; dailyLabel: string; weeklyScore: number; weeklyLabel: string; alerts: string[] }

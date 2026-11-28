@@ -90,10 +90,8 @@ export function Analysis() {
             <Panel title={`${a.symbol} · Daily`} snap={a.daily.latest} score={a.daily.score} tabs={a.daily.tabs} error={a.daily.error} />
             <Panel title={`${a.symbol} · Weekly`} snap={a.weekly.latest} score={a.weekly.score} tabs={a.weekly.tabs} error={a.weekly.error} />
           </div>
-          <Card title="Fundamentals">
-            <p className="text-sm text-muted">{a.fundamentals.note}</p>
-            <button onClick={() => navigate(`/charts?symbol=${a.symbol}&tf=1D`)} className="mt-3 rounded-md border border-line px-3 py-1.5 text-xs text-muted hover:bg-white/5">Open chart</button>
-          </Card>
+          <FundamentalsCard f={a.fundamentals} />
+          <button onClick={() => navigate(`/charts?symbol=${a.symbol}&tf=1D`)} className="justify-self-start rounded-md border border-line px-3 py-1.5 text-xs text-muted hover:bg-white/5">Open chart</button>
         </>
       )}
 
@@ -131,5 +129,46 @@ export function Analysis() {
         {ranking.data && <p className="mt-3 text-xs text-muted">Showing up to 200 stocks. Click a row to analyse it.</p>}
       </Card>
     </div>
+  );
+}
+
+function FundamentalsCard({ f }: { f: AnalysisView["fundamentals"] }) {
+  if (!f.available || !f.score) {
+    return (
+      <Card title="Fundamentals">
+        <p className="text-sm text-muted">{f.note ?? "Fundamentals unavailable."}</p>
+      </Card>
+    );
+  }
+  const rows: [string, string][] = [
+    ["Market cap", f.marketCapCr != null ? `₹${Math.round(f.marketCapCr).toLocaleString("en-IN")} cr` : "n/a"],
+    ["P/E (trailing / forward)", `${f.trailingPE ?? "n/a"} / ${f.forwardPE ?? "n/a"}`],
+    ["Price to book", f.priceToBook != null ? String(f.priceToBook) : "n/a"],
+    ["Return on equity", f.roePct != null ? `${f.roePct}%` : "n/a"],
+    ["Debt to equity", f.debtToEquity != null ? String(f.debtToEquity) : "n/a"],
+    ["Profit margin", f.profitMarginPct != null ? `${f.profitMarginPct}%` : "n/a"],
+    ["Revenue growth", f.revenueGrowthPct != null ? `${f.revenueGrowthPct}%` : "n/a"],
+    ["Earnings growth", f.earningsGrowthPct != null ? `${f.earningsGrowthPct}%` : "n/a"],
+    ["Dividend yield", f.dividendYieldPct != null ? `${f.dividendYieldPct}%` : "n/a"],
+  ];
+  return (
+    <Card title="Fundamentals (long-term)" right={<span className="text-xs text-muted">{f.score.label} · {f.score.score}/{f.score.max}</span>}>
+      <ul className="mb-4 space-y-1.5 text-sm">
+        {f.score.checks.map((c) => (
+          <li key={c.label} className="flex items-center justify-between gap-3">
+            <span className="text-muted">{c.label}</span>
+            <span className={c.pass === true ? "text-up" : c.pass === false ? "text-down" : "text-muted"}>
+              {c.value} {c.pass === true ? "✓" : c.pass === false ? "✗" : "–"}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
+        {rows.map(([k, v]) => (
+          <div key={k}><dt className="text-xs text-muted">{k}</dt><dd>{v}</dd></div>
+        ))}
+      </dl>
+      <p className="mt-4 text-xs text-muted">Source: {f.source}, fetched {f.fetchedAt ? new Date(f.fetchedAt).toLocaleString("en-IN") : "recently"}. Unofficial data: can be wrong or unavailable. Not a recommendation.</p>
+    </Card>
   );
 }

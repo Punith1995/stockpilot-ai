@@ -68,14 +68,14 @@ describe("scanner", () => {
     const lists = new IndexLists();
     await lists.refresh(fakeFetch());
     const s = new Scanner(stubMarket(false), lists);
-    expect(() => s.start(["large"], "1D")).toThrow(/Connect Kite/);
+    expect(() => s.start(["large"])).toThrow(/Connect Kite/);
   });
 
   it("scores every stock in the chosen group and stores the rows", async () => {
     const lists = new IndexLists();
     await lists.refresh(fakeFetch());
     const s = new Scanner(stubMarket(true), lists);
-    const run = s.start(["large"], "1D");
+    const run = s.start(["large"]);
     expect(run.total).toBe(60);
     await waitDone(s);
     expect(s.state?.status).toBe("done");
@@ -95,9 +95,9 @@ describe("scanner", () => {
     const lists = new IndexLists();
     await lists.refresh(fakeFetch());
     const s = new Scanner(stubMarket(true), lists);
-    s.start(["large"], "1D");
+    s.start(["large"]);
     await waitDone(s);
-    s.start(["mid"], "1D");
+    s.start(["mid"]);
     await waitDone(s);
     expect(s.results("1D", "large").rows).toHaveLength(60);
     expect(s.results("1D", "mid").rows).toHaveLength(60);
