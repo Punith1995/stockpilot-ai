@@ -13,6 +13,10 @@ const TABS: { key: TabKey; title: string; help: string }[] = [
   { key: "tab2", title: "MACD 12, 26, 9", help: "MACD line crosses above its signal line, in an uptrend." },
   { key: "tab3", title: "RSI 14 crosses SMA 14", help: "RSI(14) crosses above its SMA(14) while RSI is at or above 32, in an uptrend." },
   { key: "tab4", title: "STRONG: EMA + MACD", help: "EMA 9/21 cross and MACD cross both happen within 3 candles, in an uptrend." },
+  { key: "sell1", title: "SELL: EMA 9 / 21", help: "EMA 9 crosses below EMA 21, in a downtrend." },
+  { key: "sell2", title: "SELL: MACD 12, 26, 9", help: "MACD line crosses below its signal line, in a downtrend." },
+  { key: "sell3", title: "SELL: RSI 14 crosses SMA 14", help: "RSI(14) crosses below its SMA(14) while RSI is at or below 68, in a downtrend." },
+  { key: "sell4", title: "SELL STRONG: EMA + MACD", help: "EMA 9/21 cross-down and MACD cross-down both happen within 3 candles, in a downtrend." },
 ];
 const GROUPS: { value: "all" | Group; label: string }[] = [
   { value: "all", label: "All" }, { value: "large", label: "Large cap" }, { value: "mid", label: "Mid cap" }, { value: "small", label: "Small cap" },
@@ -134,14 +138,14 @@ export function Alerts() {
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Alert tabs">
         {TABS.map((t) => (
           <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
-            className={`flex items-center gap-2 rounded-lg border px-4 py-2 text-sm ${tab === t.key ? "border-accent bg-accent/15 text-[#7aa2ff]" : "border-line text-muted hover:bg-white/5"} ${t.key === "tab4" ? "font-semibold" : ""}`}>
+            className={`flex items-center gap-2 rounded-lg border px-4 py-2 text-sm ${tab === t.key ? "border-accent bg-accent/15 text-[#7aa2ff]" : "border-line text-muted hover:bg-white/5"} ${t.key === "tab4" || t.key === "sell4" ? "font-semibold" : ""}`}>
             {t.title}
             <span className="rounded-md bg-white/10 px-1.5 text-xs">{countFor(t.key)}</span>
           </button>
         ))}
       </div>
 
-      <Card title={<span className="flex items-center gap-2">{active.title} {active.key === "tab4" && <Pill tone="amber">Strong</Pill>}</span>} right={<span className="text-xs text-muted">{tf} · {results.data ? `${results.data.count} stocks` : ""}</span>}>
+      <Card title={<span className="flex items-center gap-2">{active.title} {(active.key === "tab4" || active.key === "sell4") && <Pill tone="amber">Strong</Pill>}</span>} right={<span className="text-xs text-muted">{tf} · {results.data ? `${results.data.count} stocks` : ""}</span>}>
         <p className="mb-4 text-sm text-muted">{active.help} Every alert needs an uptrend: EMA 9 above EMA 21, and price above EMA 21.</p>
         {results.isError ? <ErrorLine error={results.error} /> : !results.data?.lastRunAt ? (
           <Empty>No scan results yet. {token ? "Press Scan all timeframes." : "Add the admin token in Settings, then scan."}</Empty>

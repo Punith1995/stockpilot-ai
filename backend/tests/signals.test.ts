@@ -110,3 +110,36 @@ describe("NSE constituent files", () => {
     expect(() => parseConstituents(rows)).toThrow(/only 2/);
   });
 });
+
+describe("sell alerts (mirror of buy, downtrend required)", () => {
+  const down = { closes: [14, 13, 10, 9, 8], ema9: n(12, 11.5, 10.5, 9, 8), ema21: n(11, 11, 10.8, 9.5, 9.2) };
+
+  it("sell 1 fires when EMA 9 crosses below EMA 21 in a downtrend", () => {
+    expect(eventsFor(frame(down)).sell1).toEqual([false, false, true, false, false]);
+  });
+
+  it("sell 2 fires when MACD crosses below its signal in a downtrend", () => {
+    const f = frame({ ...down, macdLine: n(1, 0.5, -0.4, -0.5, -0.6), macdSignal: n(0, 0, 0, -0.1, -0.2) });
+    expect(eventsFor(f).sell2[2]).toBe(true);
+  });
+
+  it("sell 3 fires when RSI crosses below its SMA while RSI is at or below 68", () => {
+    const f = frame({ ...down, rsi14: n(60, 58, 52, 50, 49), rsiSma14: n(55, 56, 55, 52, 50) });
+    expect(eventsFor(f).sell3).toEqual([false, false, true, false, false]);
+  });
+
+  it("sell 4 (strong) fires on the second of sell 1 and sell 2 within 3 candles", () => {
+    const f = frame({ ...down, macdLine: n(1, 0.5, 0.2, -0.5, -0.6), macdSignal: n(0, 0, 0, 0.1, 0.2) });
+    const ev = eventsFor(f);
+    expect(ev.sell1[2]).toBe(true);
+    expect(ev.sell2[3]).toBe(true);
+    expect(ev.sell4[3]).toBe(true);
+  });
+
+  it("a buy cross does not fire a sell alert", () => {
+    const f = frame({ closes: [10, 10, 12, 13, 14], ema9: n(8, 9, 10, 11, 12), ema21: n(9, 9.5, 9.8, 10.5, 11) });
+    const ev = eventsFor(f);
+    expect(ev.tab1[2]).toBe(true);
+    expect(ev.sell1.some(Boolean)).toBe(false);
+  });
+});

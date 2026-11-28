@@ -77,12 +77,17 @@ export class YahooFundamentals {
   private crumb: string | null = null;
   private crumbAt = 0;
   private lastCall = 0;
+  private backoffUntil = 0;
 
-  constructor(private fetchImpl: typeof fetch = fetch, private ttlMs = 24 * 60 * 60_000, private spacingMs = 700) {}
+  constructor(private fetchImpl: typeof fetch = fetch, private ttlMs = 24 * 60 * 60_000, private spacingMs = 1500) {}
 
   async get(symbol: string): Promise<Fundamentals> {
     const hit = this.cache.get(symbol);
     if (hit && Date.now() - hit.at < this.ttlMs) return hit.data;
+    if (Date.now() < this.backoffUntil) {
+      const mins = Math.ceil((this.backoffUntil - Date.now()) / 60_000);
+      throw new AppError(502, "FUNDAMENTALS_UNAVAILABLE", `Yahoo Finance is rate-limiting this server. Requests paused for about ${mins} more minute(s).`);
+    }
 
     const wait = this.lastCall + this.spacingMs - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -91,6 +96,7 @@ export class YahooFundamentals {
     const { cookie, crumb } = await this.session();
     const url = `https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}.NS?modules=price,summaryDetail,defaultKeyStatistics,financialData&crumb=${encodeURIComponent(crumb)}`;
     const res = await this.fetchImpl(url, { headers: { "User-Agent": UA, Cookie: cookie }, signal: AbortSignal.timeout(15_000) });
+    if (res.status === 429) this.pause();
     if (res.status === 401 || res.status === 403) {
       this.crumb = null; // session expired: the next call starts a new one
       throw new AppError(502, "FUNDAMENTALS_UNAVAILABLE", "Yahoo Finance refused the request. Try again in a few minutes.");
@@ -100,6 +106,8 @@ export class YahooFundamentals {
     this.cache.set(symbol, { at: Date.now(), data });
     return data;
   }
+
+  private pause() { this.backoffUntil = Date.now() + 30 * 60_000; this.cookie = null; this.crumb = null; }
 
   /**
    * Yahoo needs a cookie and then a crumb (a short token) before the summary endpoint answers.
@@ -129,8 +137,12 @@ export class YahooFundamentals {
             this.crumbAt = Date.now();
             return { cookie, crumb };
           }
+          if (res.status === 429) { this.pause(); throw new AppError(502, "FUNDAMENTALS_UNAVAILABLE", "Yahoo Finance is rate-limiting this server (HTTP 429). Requests paused for 30 minutes."); }
           problems.push(`${host} getcrumb: HTTP ${res.status}`);
-        } catch (e) { problems.push(`${host} getcrumb: ${(e as Error).message}`); }
+        } catch (e) {
+          if (e instanceof AppError) throw e;
+          problems.push(`${host} getcrumb: ${(e as Error).message}`);
+        }
       }
     }
     throw new AppError(502, "FUNDAMENTALS_UNAVAILABLE", `Yahoo Finance session failed (${problems.join("; ")})`);

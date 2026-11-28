@@ -1,16 +1,19 @@
 /**
  * The four alert tabs and the technical score. Pure functions: no network, no state.
  *
- *  Uptrend (required by every alert): EMA 9 > EMA 21 AND close > EMA 21 on the candle that fires.
- *  Tab 1: EMA 9 crosses above EMA 21 (uptrend).
- *  Tab 2: MACD line (12, 26) crosses above its 9-period signal line (uptrend).
- *  Tab 3: RSI(14) crosses above its SMA(14) while RSI is at or above 32 (uptrend).
- *  Tab 4 (strong): Tab 1 and Tab 2 both fire within the last 3 candles, the second one completing on this candle (uptrend).
+ *  Buy (uptrend): EMA 9 > EMA 21 AND close > EMA 21 on the candle that fires.
+ *  Sell (downtrend, the mirror): EMA 9 < EMA 21 AND close < EMA 21 on the candle that fires.
+ *  Tab 1 / Sell 1: EMA 9 crosses above / below EMA 21.
+ *  Tab 2 / Sell 2: MACD line (12, 26) crosses above / below its 9-period signal line.
+ *  Tab 3: RSI(14) crosses above its SMA(14) while RSI is at or above 32.
+ *  Sell 3: RSI(14) crosses below its SMA(14) while RSI is at or below 68.
+ *  Tab 4 / Sell 4 (strong): Tab 1 and Tab 2 (or Sell 1 and Sell 2) both fire within the last 3 candles, the second completing on this candle.
  */
-import { crossedAbove, ema, macd, rsi, type Series } from "../indicators/index.js";
+import { crossedAbove, crossedBelow, ema, macd, rsi, type Series } from "../indicators/index.js";
 import type { Candle } from "../domain/candles.js";
 
 export const RSI_LEVEL = 32;
+export const RSI_SELL_LEVEL = 68; // mirror of 32
 export const MIN_BARS = 40; // enough for MACD (26 + 9) and RSI SMA (14) to settle; the app loads about 57 weeks of daily bars
 export const WINDOW = 3;
 
@@ -25,8 +28,9 @@ export interface Frame {
   rsiSma14: Series;
 }
 
-export type TabKey = "tab1" | "tab2" | "tab3" | "tab4";
-export interface Events { tab1: boolean[]; tab2: boolean[]; tab3: boolean[]; tab4: boolean[] }
+export const TAB_KEYS = ["tab1", "tab2", "tab3", "tab4", "sell1", "sell2", "sell3", "sell4"] as const;
+export type TabKey = (typeof TAB_KEYS)[number];
+export type Events = Record<TabKey, boolean[]>;
 
 /** Simple moving average over a series that may contain nulls. A window with a null gives null. */
 export function smaSeries(s: Series, n: number): Series {
@@ -67,22 +71,31 @@ export function uptrendAt(f: Frame, i: number): boolean {
   return e9 != null && e21 != null && e9 > e21 && f.closes[i] > e21;
 }
 
-/** Every bar's event flags. Tab 4 is true only on the bar where the second of the pair completes. */
+export function downtrendAt(f: Frame, i: number): boolean {
+  const e9 = f.ema9[i], e21 = f.ema21[i];
+  return e9 != null && e21 != null && e9 < e21 && f.closes[i] < e21;
+}
+
+/** Every bar's event flags. Tab 4 / Sell 4 are true only on the bar where the second of the pair completes. */
 export function eventsFor(f: Frame): Events {
   const n = f.closes.length;
-  const tab1: boolean[] = [], tab2: boolean[] = [], tab3: boolean[] = [], tab4: boolean[] = [];
+  const ev = Object.fromEntries(TAB_KEYS.map((k) => [k, [] as boolean[]])) as Events;
   for (let i = 0; i < n; i++) {
-    const up = uptrendAt(f, i);
-    tab1.push(crossedAbove(f.ema9, f.ema21, i) && up);
-    tab2.push(crossedAbove(f.macdLine, f.macdSignal, i) && up);
+    const up = uptrendAt(f, i), down = downtrendAt(f, i);
+    ev.tab1.push(crossedAbove(f.ema9, f.ema21, i) && up);
+    ev.tab2.push(crossedAbove(f.macdLine, f.macdSignal, i) && up);
     const r1 = f.rsi14[i];
-    tab3.push(crossedAbove(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_LEVEL && up);
+    ev.tab3.push(crossedAbove(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_LEVEL && up);
+    ev.sell1.push(crossedBelow(f.ema9, f.ema21, i) && down);
+    ev.sell2.push(crossedBelow(f.macdLine, f.macdSignal, i) && down);
+    ev.sell3.push(crossedBelow(f.rsi14, f.rsiSma14, i) && r1 != null && r1 <= RSI_SELL_LEVEL && down);
   }
   const anyIn = (arr: boolean[], i: number) => { for (let j = Math.max(0, i - WINDOW + 1); j <= i; j++) if (arr[j]) return true; return false; };
   for (let i = 0; i < n; i++) {
-    tab4.push((tab1[i] && anyIn(tab2, i)) || (tab2[i] && anyIn(tab1, i)));
+    ev.tab4.push((ev.tab1[i] && anyIn(ev.tab2, i)) || (ev.tab2[i] && anyIn(ev.tab1, i)));
+    ev.sell4.push((ev.sell1[i] && anyIn(ev.sell2, i)) || (ev.sell2[i] && anyIn(ev.sell1, i)));
   }
-  return { tab1, tab2, tab3, tab4 };
+  return ev;
 }
 
 export interface TabStatus { fired: boolean; at: number | null }
@@ -91,10 +104,10 @@ export interface TabStatus { fired: boolean; at: number | null }
 export function tabStatus(candles: Candle[], ev: Events): Record<TabKey, TabStatus> {
   const last = lastClosedIndex(candles);
   const out = {} as Record<TabKey, TabStatus>;
-  for (const k of ["tab1", "tab2", "tab3", "tab4"] as TabKey[]) {
+  for (const k of TAB_KEYS) {
     let at: number | null = null;
     for (let j = last; j >= Math.max(0, last - WINDOW + 1); j--) {
-      if (ev[k][j]) { at = candles[j].time; break; }
+      if (ev[k]?.[j]) { at = candles[j].time; break; }
     }
     out[k] = { fired: at !== null, at };
   }
