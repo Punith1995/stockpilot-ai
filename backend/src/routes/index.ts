@@ -508,15 +508,15 @@ export function createRouter({ env, paper, kite, audit, kiteData, market }: Deps
     const requestToken = typeof req.query.request_token === "string" ? req.query.request_token : "";
     if (status !== "success" || !/^[A-Za-z0-9]{8,64}$/.test(requestToken)) {
       audit.record("broker.callback", "FAILED", "login not completed");
-      return front("/connection?kite=failed");
+      return front("/settings?kite=failed");
     }
     try {
       await kite.exchange(requestToken);
       audit.record("broker.callback", "OK");
-      return front("/connection?kite=connected");
+      return front("/alerts?kite=connected");
     } catch {
       audit.record("broker.callback", "FAILED", "exchange rejected");
-      return front("/connection?kite=failed");
+      return front("/settings?kite=failed");
     }
   });
 

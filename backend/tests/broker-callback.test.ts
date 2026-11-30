@@ -11,11 +11,11 @@ describe("kite callback", () => {
   it("sends the person back to the app when login was not successful", async () => {
     const res = await request(app).get("/api/v1/broker/callback?status=cancelled");
     expect(res.status).toBe(302);
-    expect(res.headers.location).toBe("http://localhost:5173/connection?kite=failed");
+    expect(res.headers.location).toBe("http://localhost:5173/settings?kite=failed");
   });
   it("rejects a malformed request_token without calling Kite", async () => {
     const res = await request(app).get("/api/v1/broker/callback?status=success&request_token=bad%20token");
-    expect(res.headers.location).toBe("http://localhost:5173/connection?kite=failed");
+    expect(res.headers.location).toBe("http://localhost:5173/settings?kite=failed");
   });
   it("login URL carries only the public api_key, never the secret", async () => {
     const res = await request(app).get("/api/v1/broker/login-url");

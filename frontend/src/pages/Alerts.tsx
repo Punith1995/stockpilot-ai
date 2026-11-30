@@ -11,12 +11,12 @@ interface ResultsResp { timeframe: string; group: string; lastRunAt: string | nu
 const TABS: { key: TabKey; title: string; help: string }[] = [
   { key: "tab1", title: "EMA 9 / 21", help: "EMA 9 crosses above EMA 21, in an uptrend." },
   { key: "tab2", title: "MACD 12, 26, 9", help: "MACD line crosses above its signal line from below -1.0, in an uptrend." },
-  { key: "tab3", title: "RSI 14 crosses SMA 14", help: "RSI(14) crosses above its SMA(14) while RSI is between 30 and 65, and MACD crossed up from below -1.0 within 3 candles, in an uptrend." },
-  { key: "tab4", title: "STRONG: EMA + MACD", help: "EMA 9/21 cross and MACD cross both happen within 3 candles, in an uptrend." },
+  { key: "tab3", title: "RSI 14 crosses SMA 14", help: "RSI(14) crosses above its SMA(14) while RSI is between 30 and 65, in an uptrend." },
+  { key: "tab4", title: "STRONG: EMA + MACD", help: "EMA 9/21 cross and MACD cross from below -1.0 both happen within 3 candles, in an uptrend." },
   { key: "sell1", title: "SELL: EMA 9 / 21", help: "EMA 9 crosses below EMA 21, in a downtrend." },
   { key: "sell2", title: "SELL: MACD 12, 26, 9", help: "MACD line crosses below its signal line from above +1.0, in a downtrend." },
-  { key: "sell3", title: "SELL: RSI 14 crosses SMA 14", help: "RSI(14) crosses below its SMA(14) while RSI is between 35 and 70, and MACD crossed down from above +1.0 within 3 candles, in a downtrend." },
-  { key: "sell4", title: "SELL STRONG: EMA + MACD", help: "EMA 9/21 cross-down and MACD cross-down both happen within 3 candles, in a downtrend." },
+  { key: "sell3", title: "SELL: RSI 14 crosses SMA 14", help: "RSI(14) crosses below its SMA(14) while RSI is between 35 and 70, in a downtrend." },
+  { key: "sell4", title: "SELL STRONG: EMA + MACD", help: "EMA 9/21 cross-down and MACD cross-down from above +1.0 both happen within 3 candles, in a downtrend." },
 ];
 const GROUPS: { value: "all" | Group; label: string }[] = [
   { value: "all", label: "All" }, { value: "large", label: "Large cap" }, { value: "mid", label: "Mid cap" }, { value: "small", label: "Small cap" },

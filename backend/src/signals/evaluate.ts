@@ -5,10 +5,10 @@
  *  Sell (downtrend, the mirror): EMA 9 < EMA 21 AND close < EMA 21 on the candle that fires.
  *  Tab 1 / Sell 1: EMA 9 crosses above / below EMA 21.
  *  Tab 2: MACD line (12, 26) crosses above its 9-period signal line, and the MACD line was below -1.0 on the candle before the cross.
- *  Tab 3: RSI(14) crosses above its SMA(14) while RSI is between 30 and 65, and a Tab 2 MACD cross from below -1.0 happened within the last 3 candles.
+ *  Tab 3: RSI(14) crosses above its SMA(14) while RSI is between 30 and 65 (uptrend).
  *  Sell 2: MACD line crosses below its signal line, and the MACD line was above +1.0 on the candle before the cross.
- *  Sell 3: RSI(14) crosses below its SMA(14) while RSI is between 35 and 70, and a Sell 2 MACD cross from above +1.0 happened within the last 3 candles.
- *  Tab 4 / Sell 4 (strong): Tab 1 and Tab 2 (or Sell 1 and Sell 2) both fire within the last 3 candles, the second completing on this candle.
+ *  Sell 3: RSI(14) crosses below its SMA(14) while RSI is between 35 and 70 (downtrend).
+ *  Tab 4 / Sell 4 (strong): Tab 1 and Tab 2 (or Sell 1 and Sell 2) both fire within the last 3 candles, the second completing on this candle. Tab 2 already requires the MACD cross from below -1.0 (Sell 2: above +1.0).
  */
 import { crossedAbove, crossedBelow, ema, macd, rsi, type Series } from "../indicators/index.js";
 import type { Candle } from "../domain/candles.js";
@@ -97,10 +97,10 @@ export function eventsFor(f: Frame): Events {
     ev.tab1.push(crossedAbove(f.ema9, f.ema21, i) && up);
     ev.tab2.push(macdFromBelow[i] && up);
     const r1 = f.rsi14[i];
-    ev.tab3.push(crossedAbove(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_MIN && r1 <= RSI_MAX && anyIn(macdFromBelow, i) && up);
+    ev.tab3.push(crossedAbove(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_MIN && r1 <= RSI_MAX && up);
     ev.sell1.push(crossedBelow(f.ema9, f.ema21, i) && down);
     ev.sell2.push(macdFromAbove[i] && down);
-    ev.sell3.push(crossedBelow(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_SELL_MIN && r1 <= RSI_SELL_MAX && anyIn(macdFromAbove, i) && down);
+    ev.sell3.push(crossedBelow(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_SELL_MIN && r1 <= RSI_SELL_MAX && down);
   }
   for (let i = 0; i < n; i++) {
     ev.tab4.push((ev.tab1[i] && anyIn(ev.tab2, i)) || (ev.tab2[i] && anyIn(ev.tab1, i)));

@@ -42,7 +42,7 @@ describe("alert tabs", () => {
     expect(eventsFor(f).tab3).toEqual([false, false, true, false, false]);
   });
 
-  it("tab 3 does not fire when RSI is above 65 or the MACD cross did not start below -1.0", () => {
+  it("tab 3 does not fire when RSI is above 65, and fires on an RSI cross alone", () => {
     const high = frame({
       closes: [10, 10, 12, 13, 14], ema9: n(8, 9, 10, 11, 12), ema21: n(9, 9.5, 9.8, 10.5, 11),
       rsi14: n(70, 60, 68, 69, 70), rsiSma14: n(68, 65, 66, 69, 69),
@@ -54,7 +54,7 @@ describe("alert tabs", () => {
       rsi14: n(40, 31, 33, 35, 36), rsiSma14: n(38, 35, 32, 36, 37),
       macdLine: n(-0.5, -0.4, -0.3, 0.2, 0.4), macdSignal: n(-1, -1, -1, 0, 0),
     });
-    expect(eventsFor(shallow).tab3[2]).toBe(false);
+    expect(eventsFor(shallow).tab3[2]).toBe(true);
   });
 
   it("tab 4 fires when tab 1 and tab 2 both happened within 3 candles, on the second one", () => {

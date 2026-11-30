@@ -65,7 +65,7 @@ describe("Kite live flow", () => {
     mockKite();
     const r = await request(app).get("/api/v1/broker/callback?status=success&request_token=REQ123456");
     expect(r.status).toBe(302);
-    expect(r.headers.location).toMatch(/\/connection\?kite=connected$/);
+    expect(r.headers.location).toMatch(/\/alerts\?kite=connected$/);
     expect((await request(app).get("/api/v1/broker/status")).body.connected).toBe(true);
     expect((await request(app).get("/api/v1/status")).body.dataSource).toBe("KITE");
   });
