@@ -6,6 +6,7 @@
 import type { MarketData } from "../data/market.js";
 import type { Group, IndexLists } from "./index-lists.js";
 import { candlesFor, loadedCandles, SCAN_TIMEFRAMES, type Timeframe } from "./timeframes.js";
+import { trendBuyEvents } from "./trend-pullback.js";
 import { computeFrame, eventsFor, lastClosedIndex, MIN_BARS, snapshotAt, tabStatus, technicalScore, type Snapshot, type TabKey, type TabStatus, type TechnicalScore } from "./evaluate.js";
 import type { Candle } from "../domain/candles.js";
 import { AppError } from "../utils/errors.js";
@@ -120,7 +121,7 @@ export class Scanner {
       out.push({
         symbol, group, timeframe: tf, time: candles[i].time,
         close: latest.close, changePct: latest.changePct,
-        tabs: tabStatus(candles, eventsFor(f)), latest,
+        tabs: tabStatus(candles, eventsFor(f, tf === "1h" ? trendBuyEvents(candles, daily) : undefined)), latest,
         daily: dailyScore, weekly: weeklyScore,
       });
     }

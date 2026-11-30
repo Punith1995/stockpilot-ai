@@ -80,7 +80,7 @@ export interface PaperReportRow { label: string; trades: number; wins: number; l
 export interface PaperReport { period: "daily" | "weekly" | "monthly"; rows: PaperReportRow[]; totals: PaperReportRow; risk: { openPositions: number; capitalAtRisk: number; exposure: number; dailyLossLimit: number; todayRealizedPnl: number; dailyLossUsedPct: number }; note: string }
 
 /** Alert tabs and signals from the backend (signals module). */
-export type TabKey = "tab1" | "tab2" | "tab3" | "tab4" | "sell1" | "sell2" | "sell3" | "sell4";
+export type TabKey = "tab1" | "tab2" | "tab3" | "tab4" | "tab5" | "sell1" | "sell2" | "sell3" | "sell4";
 export interface TabStatus { fired: boolean; at: number | null }
 export interface Snapshot { time: number; close: number; changePct: number | null; ema9: number | null; ema21: number | null; macd: number | null; signal: number | null; histogram: number | null; rsi14: number | null; rsiSma14: number | null; uptrend: boolean }
 export interface Check { label: string; pass: boolean }

@@ -13,6 +13,7 @@ const TABS: { key: TabKey; title: string; help: string }[] = [
   { key: "tab2", title: "MACD 12, 26, 9", help: "MACD line crosses above its signal line from below -1.0, in an uptrend." },
   { key: "tab3", title: "RSI 14 crosses SMA 14", help: "RSI(14) crosses above its SMA(14) while RSI is between 30 and 65, in an uptrend." },
   { key: "tab4", title: "STRONG: EMA + MACD", help: "EMA 9/21 cross and MACD cross from below -1.0 both happen within 3 candles, in an uptrend." },
+  { key: "tab5", title: "BUY TREND: 1H EMA + PULLBACK", help: "On 1h candles: daily close above EMA 200 and daily EMA 20 above EMA 50; 1h EMA 9 crosses above EMA 21 (or pulls back to EMA 9 and closes bullish), close above EMA 50, RSI 55 to 70, MACD above signal with positive histogram, volume above its 20-bar average." },
   { key: "sell1", title: "SELL: EMA 9 / 21", help: "EMA 9 crosses below EMA 21, in a downtrend." },
   { key: "sell2", title: "SELL: MACD 12, 26, 9", help: "MACD line crosses below its signal line from above +1.0, in a downtrend." },
   { key: "sell3", title: "SELL: RSI 14 crosses SMA 14", help: "RSI(14) crosses below its SMA(14) while RSI is between 35 and 70, in a downtrend." },

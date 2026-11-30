@@ -87,7 +87,7 @@ describe("scanner", () => {
       expect(r.group).toBe("large");
       expect(r.daily).not.toBeNull();
       expect(r.weekly).not.toBeNull();
-      expect(Object.keys(r.tabs).sort()).toEqual(["sell1", "sell2", "sell3", "sell4", "tab1", "tab2", "tab3", "tab4"]);
+      expect(Object.keys(r.tabs).sort()).toEqual(["sell1", "sell2", "sell3", "sell4", "tab1", "tab2", "tab3", "tab4", "tab5"]);
     }
   });
 

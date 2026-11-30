@@ -33,7 +33,7 @@ export interface Frame {
   rsiSma14: Series;
 }
 
-export const TAB_KEYS = ["tab1", "tab2", "tab3", "tab4", "sell1", "sell2", "sell3", "sell4"] as const;
+export const TAB_KEYS = ["tab1", "tab2", "tab3", "tab4", "tab5", "sell1", "sell2", "sell3", "sell4"] as const;
 export type TabKey = (typeof TAB_KEYS)[number];
 export type Events = Record<TabKey, boolean[]>;
 
@@ -82,7 +82,8 @@ export function downtrendAt(f: Frame, i: number): boolean {
 }
 
 /** Every bar's event flags. Tab 4 / Sell 4 are true only on the bar where the second of the pair completes. */
-export function eventsFor(f: Frame): Events {
+/** tab5 comes from the hourly trend check (trend-pullback.ts); it is false when not supplied, e.g. on daily and weekly views. */
+export function eventsFor(f: Frame, tab5?: boolean[]): Events {
   const n = f.closes.length;
   const ev = Object.fromEntries(TAB_KEYS.map((k) => [k, [] as boolean[]])) as Events;
   const anyIn = (arr: boolean[], i: number) => { for (let j = Math.max(0, i - WINDOW + 1); j <= i; j++) if (arr[j]) return true; return false; };
@@ -106,6 +107,7 @@ export function eventsFor(f: Frame): Events {
     ev.tab4.push((ev.tab1[i] && anyIn(ev.tab2, i)) || (ev.tab2[i] && anyIn(ev.tab1, i)));
     ev.sell4.push((ev.sell1[i] && anyIn(ev.sell2, i)) || (ev.sell2[i] && anyIn(ev.sell1, i)));
   }
+  ev.tab5 = tab5 ?? new Array(n).fill(false);
   return ev;
 }
 
