@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trendBuyEvents, RSI_TREND_MIN, RSI_TREND_MAX } from "../src/signals/trend-pullback.js";
+import { trendBuyEvents } from "../src/signals/trend-pullback.js";
 import { ema, macd, rsi } from "../src/indicators/index.js";
 import { smaSeries } from "../src/signals/evaluate.js";
 import type { Candle } from "../src/domain/candles.js";
@@ -46,8 +46,6 @@ describe("buy tab 5: daily trend filter and 1-hour entry", () => {
     expect(fired.length).toBeGreaterThan(0);
     for (const i of fired) {
       expect(hourly[i].close).toBeGreaterThan(e50[i]!);
-      expect(r[i]!).toBeGreaterThanOrEqual(RSI_TREND_MIN);
-      expect(r[i]!).toBeLessThanOrEqual(RSI_TREND_MAX);
       expect(m.macd[i]!).toBeGreaterThan(m.signal[i]!);
       expect(m.histogram[i]!).toBeGreaterThan(0);
       expect(hourly[i].volume).toBeGreaterThan(vavg[i]!);

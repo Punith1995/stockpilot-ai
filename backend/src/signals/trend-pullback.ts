@@ -5,10 +5,9 @@
  *  D1  daily close > daily EMA 200
  *  D2  daily EMA 20 > daily EMA 50
  *  H1  hourly close > EMA 50
- *  H2  RSI(14) between 55 and 70
  *  H3  MACD line > signal line and histogram > 0
  *  H4  volume > 20-bar average volume
- * Entry (all of D1, D2, H1 to H4, plus one of):
+ * Entry (all of D1, D2, H1 to H4, an uptrend of EMA 9 > EMA 21 with close > EMA 21, plus one of):
  *  Cross entry: EMA 9 crosses above EMA 21 on this completed hourly candle.
  *  Pullback entry: EMA 9 is above EMA 21, the candle's low touched EMA 9, and the candle closed above EMA 9 and above its open (bullish).
  */
@@ -16,8 +15,6 @@ import { crossedAbove, ema, macd, rsi } from "../indicators/index.js";
 import { DAY_MS, IST_OFFSET_MS, type Candle } from "../domain/candles.js";
 import { smaSeries } from "./evaluate.js";
 
-export const RSI_TREND_MIN = 55;
-export const RSI_TREND_MAX = 70;
 export const VOLUME_AVG_BARS = 20;
 
 const dayKey = (t: number) => Math.floor((t + IST_OFFSET_MS) / DAY_MS);
@@ -50,10 +47,10 @@ export function trendBuyEvents(hourly: Candle[], daily: Candle[]): boolean[] {
     const c = hourly[i];
     const vals = [e9[i], e21[i], e50[i], m.macd[i], m.signal[i], m.histogram[i], r[i], volAvg[i]];
     if (vals.some((v) => v == null)) return false;
-    const ema9 = e9[i]!, ema21 = e21[i]!, ema50 = e50[i]!, rsiNow = r[i]!, avgVol = volAvg[i]!;
+    const ema9 = e9[i]!, ema21 = e21[i]!, ema50 = e50[i]!, avgVol = volAvg[i]!;
 
-    const common = c.close > ema50
-      && rsiNow >= RSI_TREND_MIN && rsiNow <= RSI_TREND_MAX
+    const uptrend = ema9 > ema21 && c.close > ema21; // every alert needs an uptrend
+    const common = uptrend && c.close > ema50
       && m.macd[i]! > m.signal[i]! && m.histogram[i]! > 0
       && c.volume > avgVol;
     if (!common) return false;

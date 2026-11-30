@@ -13,7 +13,7 @@ const TABS: { key: TabKey; title: string; help: string }[] = [
   { key: "tab2", title: "MACD 12, 26, 9", help: "MACD line crosses above its signal line from below -1.0, in an uptrend." },
   { key: "tab3", title: "RSI 14 crosses SMA 14", help: "RSI(14) crosses above its SMA(14) while RSI is between 30 and 65, in an uptrend." },
   { key: "tab4", title: "STRONG: EMA + MACD", help: "EMA 9/21 cross and MACD cross from below -1.0 both happen within 3 candles, in an uptrend." },
-  { key: "tab5", title: "BUY TREND: 1H EMA + PULLBACK", help: "On 1h candles: daily close above EMA 200 and daily EMA 20 above EMA 50; 1h EMA 9 crosses above EMA 21 (or pulls back to EMA 9 and closes bullish), close above EMA 50, RSI 55 to 70, MACD above signal with positive histogram, volume above its 20-bar average." },
+  { key: "tab5", title: "BUY TREND: 1H EMA + PULLBACK", help: "On 1h candles: daily close above EMA 200 and daily EMA 20 above EMA 50; 1h EMA 9 crosses above EMA 21 (or pulls back to EMA 9 and closes bullish), close above EMA 50, MACD above signal with positive histogram, volume above its 20-bar average." },
   { key: "sell1", title: "SELL: EMA 9 / 21", help: "EMA 9 crosses below EMA 21, in a downtrend." },
   { key: "sell2", title: "SELL: MACD 12, 26, 9", help: "MACD line crosses below its signal line from above +1.0, in a downtrend." },
   { key: "sell3", title: "SELL: RSI 14 crosses SMA 14", help: "RSI(14) crosses below its SMA(14) while RSI is between 35 and 70, in a downtrend." },
@@ -138,7 +138,7 @@ export function Alerts() {
 
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Alert tabs">
         {TABS.map((t) => (
-          <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
+          <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => { setTab(t.key); if (t.key === "tab5") setTf("1h"); }}
             className={`flex items-center gap-2 rounded-lg border px-4 py-2 text-sm ${tab === t.key ? "border-accent bg-accent/15 text-[#7aa2ff]" : "border-line text-muted hover:bg-white/5"} ${t.key === "tab4" || t.key === "sell4" ? "font-semibold" : ""}`}>
             {t.title}
             <span className="rounded-md bg-white/10 px-1.5 text-xs">{countFor(t.key)}</span>
@@ -148,6 +148,7 @@ export function Alerts() {
 
       <Card title={<span className="flex items-center gap-2">{active.title} {(active.key === "tab4" || active.key === "sell4") && <Pill tone="amber">Strong</Pill>}</span>} right={<span className="text-xs text-muted">{tf} · {results.data ? `${results.data.count} stocks` : ""}</span>}>
         <p className="mb-4 text-sm text-muted">{active.help} Every alert needs an uptrend: EMA 9 above EMA 21, and price above EMA 21.</p>
+      {active.key === "tab5" && tf !== "1h" && <p className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">This alert runs on 1h candles. Choose 1h to see its results.</p>}
         {results.isError ? <ErrorLine error={results.error} /> : !results.data?.lastRunAt ? (
           <Empty>No scan results yet. {token ? "Press Scan all timeframes." : "Add the admin token in Settings, then scan."}</Empty>
         ) : rows.length === 0 ? (
