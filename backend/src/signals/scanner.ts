@@ -1,6 +1,6 @@
 /**
  * Background scan of the index lists across ALL timeframes in one pass.
- * Each stock is loaded from Kite once, then scored on 5m, 15m, 1h, 4h, 1D and 1W.
+ * Each stock is loaded from Kite once, then scored on 1h, 1D and 1W.
  * One scan runs at a time. Results are kept in memory.
  */
 import type { MarketData } from "../data/market.js";

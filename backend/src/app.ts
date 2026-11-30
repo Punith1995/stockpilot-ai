@@ -32,7 +32,8 @@ export function createApp(env: Env) {
   if (process.env.NODE_ENV !== "test") lists.start(); // no network download during tests
   const scanner = new Scanner(market, lists);
   const scheduler = new ScanScheduler(scanner, market);
-  if (process.env.NODE_ENV !== "test" && process.env.AUTO_SCAN !== "false") scheduler.start();
+  // Automatic scans are off by default: scan manually from the Alerts page. Set AUTO_SCAN=true to turn them on.
+if (process.env.NODE_ENV !== "test" && process.env.AUTO_SCAN === "true") scheduler.start();
   const bars = (sym: string, days = 30) => market.bars(sym, days);
   app.disable("x-powered-by");
   app.set("trust proxy", 1); // Render sits behind a proxy

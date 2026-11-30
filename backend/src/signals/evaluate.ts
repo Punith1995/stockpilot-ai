@@ -4,16 +4,21 @@
  *  Buy (uptrend): EMA 9 > EMA 21 AND close > EMA 21 on the candle that fires.
  *  Sell (downtrend, the mirror): EMA 9 < EMA 21 AND close < EMA 21 on the candle that fires.
  *  Tab 1 / Sell 1: EMA 9 crosses above / below EMA 21.
- *  Tab 2 / Sell 2: MACD line (12, 26) crosses above / below its 9-period signal line.
- *  Tab 3: RSI(14) crosses above its SMA(14) while RSI is at or above 32.
- *  Sell 3: RSI(14) crosses below its SMA(14) while RSI is at or below 68.
+ *  Tab 2: MACD line (12, 26) crosses above its 9-period signal line, and the MACD line was below -1.0 on the candle before the cross.
+ *  Tab 3: RSI(14) crosses above its SMA(14) while RSI is between 30 and 65, and a Tab 2 MACD cross from below -1.0 happened within the last 3 candles.
+ *  Sell 2: MACD line crosses below its signal line, and the MACD line was above +1.0 on the candle before the cross.
+ *  Sell 3: RSI(14) crosses below its SMA(14) while RSI is between 35 and 70, and a Sell 2 MACD cross from above +1.0 happened within the last 3 candles.
  *  Tab 4 / Sell 4 (strong): Tab 1 and Tab 2 (or Sell 1 and Sell 2) both fire within the last 3 candles, the second completing on this candle.
  */
 import { crossedAbove, crossedBelow, ema, macd, rsi, type Series } from "../indicators/index.js";
 import type { Candle } from "../domain/candles.js";
 
-export const RSI_LEVEL = 32;
-export const RSI_SELL_LEVEL = 68; // mirror of 32
+export const RSI_MIN = 30;
+export const RSI_MAX = 65;
+export const MACD_FLOOR = -1.0; // a buy MACD cross must start from below this value
+export const RSI_SELL_MIN = 35; // mirror of 65 around 50
+export const RSI_SELL_MAX = 70; // mirror of 30 around 50
+export const MACD_CEILING = 1.0; // a sell MACD cross must start from above this value
 export const MIN_BARS = 40; // enough for MACD (26 + 9) and RSI SMA (14) to settle; the app loads about 57 weeks of daily bars
 export const WINDOW = 3;
 
@@ -80,17 +85,23 @@ export function downtrendAt(f: Frame, i: number): boolean {
 export function eventsFor(f: Frame): Events {
   const n = f.closes.length;
   const ev = Object.fromEntries(TAB_KEYS.map((k) => [k, [] as boolean[]])) as Events;
+  const anyIn = (arr: boolean[], i: number) => { for (let j = Math.max(0, i - WINDOW + 1); j <= i; j++) if (arr[j]) return true; return false; };
+  const macdFromBelow: boolean[] = [], macdFromAbove: boolean[] = [];
+  for (let i = 0; i < n; i++) {
+    const p = i >= 1 ? f.macdLine[i - 1] : null;
+    macdFromBelow.push(crossedAbove(f.macdLine, f.macdSignal, i) && p != null && p < MACD_FLOOR);
+    macdFromAbove.push(crossedBelow(f.macdLine, f.macdSignal, i) && p != null && p > MACD_CEILING);
+  }
   for (let i = 0; i < n; i++) {
     const up = uptrendAt(f, i), down = downtrendAt(f, i);
     ev.tab1.push(crossedAbove(f.ema9, f.ema21, i) && up);
-    ev.tab2.push(crossedAbove(f.macdLine, f.macdSignal, i) && up);
+    ev.tab2.push(macdFromBelow[i] && up);
     const r1 = f.rsi14[i];
-    ev.tab3.push(crossedAbove(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_LEVEL && up);
+    ev.tab3.push(crossedAbove(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_MIN && r1 <= RSI_MAX && anyIn(macdFromBelow, i) && up);
     ev.sell1.push(crossedBelow(f.ema9, f.ema21, i) && down);
-    ev.sell2.push(crossedBelow(f.macdLine, f.macdSignal, i) && down);
-    ev.sell3.push(crossedBelow(f.rsi14, f.rsiSma14, i) && r1 != null && r1 <= RSI_SELL_LEVEL && down);
+    ev.sell2.push(macdFromAbove[i] && down);
+    ev.sell3.push(crossedBelow(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_SELL_MIN && r1 <= RSI_SELL_MAX && anyIn(macdFromAbove, i) && down);
   }
-  const anyIn = (arr: boolean[], i: number) => { for (let j = Math.max(0, i - WINDOW + 1); j <= i; j++) if (arr[j]) return true; return false; };
   for (let i = 0; i < n; i++) {
     ev.tab4.push((ev.tab1[i] && anyIn(ev.tab2, i)) || (ev.tab2[i] && anyIn(ev.tab1, i)));
     ev.sell4.push((ev.sell1[i] && anyIn(ev.sell2, i)) || (ev.sell2[i] && anyIn(ev.sell1, i)));
