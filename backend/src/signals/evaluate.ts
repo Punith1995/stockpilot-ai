@@ -1,26 +1,27 @@
 /**
- * The four alert tabs and the technical score. Pure functions: no network, no state.
+ * The alert tabs and the technical score. Pure functions: no network, no state.
  *
  *  Buy (uptrend): EMA 9 > EMA 21 AND close > EMA 21 on the candle that fires.
  *  Sell (downtrend, the mirror): EMA 9 < EMA 21 AND close < EMA 21 on the candle that fires.
  *  Tab 1 / Sell 1: EMA 9 crosses above / below EMA 21.
- *  Tab 2: MACD line (12, 26) crosses above its 9-period signal line, and the MACD line was below -1.0 on the candle before the cross.
- *  Tab 3: RSI(14) crosses above its SMA(14) while RSI is between 30 and 65 (uptrend).
- *  Sell 2: MACD line crosses below its signal line, and the MACD line was above +1.0 on the candle before the cross.
- *  Sell 3: RSI(14) crosses below its SMA(14) while RSI is between 35 and 70 (downtrend).
- *  Tab 4 / Sell 4 (strong): Tab 1 and Tab 2 (or Sell 1 and Sell 2) both fire within the last 3 candles, the second completing on this candle. Tab 2 already requires the MACD cross from below -1.0 (Sell 2: above +1.0).
+ *  Tab 2 / Sell 2: MACD line crosses above / below its signal line, starting from the zero line (MACD was below 0 / above 0 on the candle before).
+ *  Tab 3 / Sell 3: RSI(14) crosses above / below its SMA(14) while RSI is at or above / below 50.
+ *  Tab 4 / Sell 4 (strong): Tab 1 and Tab 2 (or Sell 1 and Sell 2) both fire within the last 3 candles, the second completing on this candle.
+ *  Tab 5: see trend-pullback.ts (1-hour candles only).
+ *  A tab alert counts when it fired within the last LOOKBACK closed candles; barsAgo says how many candles ago.
  */
 import { crossedAbove, crossedBelow, ema, macd, rsi, type Series } from "../indicators/index.js";
 import type { Candle } from "../domain/candles.js";
 
-export const RSI_MIN = 30;
-export const RSI_MAX = 65;
-export const MACD_FLOOR = -1.0; // a buy MACD cross must start from below this value
-export const RSI_SELL_MIN = 35; // mirror of 65 around 50
-export const RSI_SELL_MAX = 70; // mirror of 30 around 50
-export const MACD_CEILING = 1.0; // a sell MACD cross must start from above this value
+export const RSI_MID = 50; // buy RSI must be at or above 50, sell RSI at or below 50
 export const MIN_BARS = 40; // enough for MACD (26 + 9) and RSI SMA (14) to settle; the app loads about 57 weeks of daily bars
-export const WINDOW = 3;
+export const WINDOW = 3; // STRONG pairs Tab 1 and Tab 2 within this many candles
+export const LOOKBACK = 8; // single-event tabs count if they fired within this many closed candles
+
+export const TAB_LABELS: Record<TabKey, string> = {
+  tab1: "BUY EMA", tab2: "BUY MACD", tab3: "BUY RSI", tab4: "BUY STRONG", tab5: "BUY TREND",
+  sell1: "SELL EMA", sell2: "SELL MACD", sell3: "SELL RSI", sell4: "SELL STRONG",
+};
 
 export interface Frame {
   closes: number[];
@@ -90,18 +91,18 @@ export function eventsFor(f: Frame, tab5?: boolean[]): Events {
   const macdFromBelow: boolean[] = [], macdFromAbove: boolean[] = [];
   for (let i = 0; i < n; i++) {
     const p = i >= 1 ? f.macdLine[i - 1] : null;
-    macdFromBelow.push(crossedAbove(f.macdLine, f.macdSignal, i) && p != null && p < MACD_FLOOR);
-    macdFromAbove.push(crossedBelow(f.macdLine, f.macdSignal, i) && p != null && p > MACD_CEILING);
+    macdFromBelow.push(crossedAbove(f.macdLine, f.macdSignal, i) && p != null && p < 0);
+    macdFromAbove.push(crossedBelow(f.macdLine, f.macdSignal, i) && p != null && p > 0);
   }
   for (let i = 0; i < n; i++) {
     const up = uptrendAt(f, i), down = downtrendAt(f, i);
     ev.tab1.push(crossedAbove(f.ema9, f.ema21, i) && up);
     ev.tab2.push(macdFromBelow[i] && up);
     const r1 = f.rsi14[i];
-    ev.tab3.push(crossedAbove(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_MIN && r1 <= RSI_MAX && up);
+    ev.tab3.push(crossedAbove(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_MID && up);
     ev.sell1.push(crossedBelow(f.ema9, f.ema21, i) && down);
     ev.sell2.push(macdFromAbove[i] && down);
-    ev.sell3.push(crossedBelow(f.rsi14, f.rsiSma14, i) && r1 != null && r1 >= RSI_SELL_MIN && r1 <= RSI_SELL_MAX && down);
+    ev.sell3.push(crossedBelow(f.rsi14, f.rsiSma14, i) && r1 != null && r1 <= RSI_MID && down);
   }
   for (let i = 0; i < n; i++) {
     ev.tab4.push((ev.tab1[i] && anyIn(ev.tab2, i)) || (ev.tab2[i] && anyIn(ev.tab1, i)));
@@ -111,18 +112,18 @@ export function eventsFor(f: Frame, tab5?: boolean[]): Events {
   return ev;
 }
 
-export interface TabStatus { fired: boolean; at: number | null }
+export interface TabStatus { fired: boolean; at: number | null; barsAgo: number | null }
 
-/** Whether each tab fired within the last WINDOW closed candles, and when it last fired. */
+/** Whether each tab fired within the last LOOKBACK closed candles, when it last fired, and how many candles ago. */
 export function tabStatus(candles: Candle[], ev: Events): Record<TabKey, TabStatus> {
   const last = lastClosedIndex(candles);
   const out = {} as Record<TabKey, TabStatus>;
   for (const k of TAB_KEYS) {
-    let at: number | null = null;
-    for (let j = last; j >= Math.max(0, last - WINDOW + 1); j--) {
-      if (ev[k]?.[j]) { at = candles[j].time; break; }
+    let at: number | null = null, barsAgo: number | null = null;
+    for (let j = last; j >= Math.max(0, last - LOOKBACK + 1); j--) {
+      if (ev[k]?.[j]) { at = candles[j].time; barsAgo = last - j; break; }
     }
-    out[k] = { fired: at !== null, at };
+    out[k] = { fired: at !== null, at, barsAgo };
   }
   return out;
 }

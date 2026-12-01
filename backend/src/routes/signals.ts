@@ -5,7 +5,8 @@ import type { MarketData } from "../data/market.js";
 import type { IndexLists, Group } from "../signals/index-lists.js";
 import { Scanner } from "../signals/scanner.js";
 import { candlesFor, loadedCandles, SCAN_TIMEFRAMES, type Timeframe } from "../signals/timeframes.js";
-import { computeFrame, eventsFor, lastClosedIndex, MIN_BARS, snapshotAt, tabStatus, technicalScore } from "../signals/evaluate.js";
+import { computeFrame, eventsFor, lastClosedIndex, MIN_BARS, snapshotAt, TAB_KEYS, TAB_LABELS, tabStatus, technicalScore } from "../signals/evaluate.js";
+import { trendBuyEvents } from "../signals/trend-pullback.js";
 import { requireAdmin } from "./middleware.js";
 import { YahooFundamentals, type Fundamentals } from "../fundamentals/yahoo.js";
 import { scoreFundamentals, type FundScore } from "../fundamentals/score.js";
@@ -71,7 +72,24 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
       const f = computeFrame(candles);
       const from = Math.max(0, candles.length - 300);
       const slice = candles.slice(from);
+      // Buy and sell markers for every tab, on completed candles only. BUY TREND needs the daily candles too.
+      const trend = tf === "1h" ? trendBuyEvents(candles, candlesFor(market, sym, "1D")) : null;
+      const ev = eventsFor(f, trend?.fired);
+      const last = lastClosedIndex(candles);
+      const markers: { index: number; time: number; label: string; side: "buy" | "sell"; score: number | null }[] = [];
+      for (let j = from; j <= last; j++) {
+        for (const k of TAB_KEYS) {
+          if (!ev[k][j]) continue;
+          const score = k === "tab5" && trend ? trend.score[j] ?? null : null;
+          markers.push({
+            index: j - from, time: candles[j].time,
+            label: score != null ? `${TAB_LABELS[k]} ${score}/7` : TAB_LABELS[k],
+            side: k.startsWith("sell") ? "sell" : "buy", score,
+          });
+        }
+      }
       res.json({
+        markers,
         symbol: sym, timeframe: tf, group: lists.groupOf(sym),
         lastClosedIndex: lastClosedIndex(candles) - from,
         candles: slice.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })),

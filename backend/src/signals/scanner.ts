@@ -15,6 +15,8 @@ export interface ScanRow {
   symbol: string; group: Group; timeframe: Timeframe; time: number;
   close: number; changePct: number | null;
   tabs: Record<TabKey, TabStatus>;
+  trendScore: number | null; // BUY TREND checks passed (0 to 7), 1-hour rows only
+  dailyBars: number;
   latest: Snapshot;
   daily: TechnicalScore | null;
   weekly: TechnicalScore | null;
@@ -118,10 +120,12 @@ export class Scanner {
       if (i < MIN_BARS - 1) continue;
       const f = computeFrame(candles);
       const latest = snapshotAt(candles, f, i);
+      const trend = tf === "1h" ? trendBuyEvents(candles, daily) : null;
       out.push({
         symbol, group, timeframe: tf, time: candles[i].time,
         close: latest.close, changePct: latest.changePct,
-        tabs: tabStatus(candles, eventsFor(f, tf === "1h" ? trendBuyEvents(candles, daily) : undefined)), latest,
+        tabs: tabStatus(candles, eventsFor(f, trend?.fired)), latest,
+        trendScore: trend ? trend.score[i] ?? null : null, dailyBars: daily.length,
         daily: dailyScore, weekly: weeklyScore,
       });
     }

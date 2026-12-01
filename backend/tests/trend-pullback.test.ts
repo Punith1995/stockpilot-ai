@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trendBuyEvents } from "../src/signals/trend-pullback.js";
-import { ema, macd, rsi } from "../src/indicators/index.js";
-import { smaSeries } from "../src/signals/evaluate.js";
+import { trendBuyEvents, TREND_MIN_SCORE } from "../src/signals/trend-pullback.js";
 import type { Candle } from "../src/domain/candles.js";
 
 const DAY = 86_400_000, HOUR = 3_600_000;
@@ -28,34 +26,27 @@ function candles(prices: number[], every: number, seed: number, from = START): C
   });
 }
 
-describe("buy tab 5: daily trend filter and 1-hour entry", () => {
-  it("fires nothing when the daily trend is down", () => {
-    const daily = candles(walk(400, 0.02, -0.004, 3), DAY, 9);
-    const hourly = candles(walk(800, 0.01, 0.0005, 5), HOUR, 11, START + 300 * DAY);
-    expect(trendBuyEvents(hourly, daily).some(Boolean)).toBe(false);
-  });
-
-  it("every fired entry meets the RSI range, EMA 50, MACD and volume rules", () => {
+describe("buy tab 5: scored daily trend and 1-hour entry", () => {
+  it("scores between 0 and 7 on every candle", () => {
     const daily = candles(walk(400, 0.02, 0.004, 3), DAY, 9);
     const hourly = candles(walk(1500, 0.012, 0.0006, 7), HOUR, 13, START + 300 * DAY);
-    const ev = trendBuyEvents(hourly, daily);
-    const closes = hourly.map((c) => c.close);
-    const e50 = ema(closes, 50), m = macd(closes, 12, 26, 9), r = rsi(closes, 14);
-    const vavg = smaSeries(hourly.map((c) => c.volume), 20);
-    const fired = ev.map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
-    expect(fired.length).toBeGreaterThan(0);
-    for (const i of fired) {
-      expect(hourly[i].close).toBeGreaterThan(e50[i]!);
-      expect(m.macd[i]!).toBeGreaterThan(m.signal[i]!);
-      expect(m.histogram[i]!).toBeGreaterThan(0);
-      expect(hourly[i].volume).toBeGreaterThan(vavg[i]!);
-    }
+    const { score } = trendBuyEvents(hourly, daily);
+    expect(score.every((x) => x >= 0 && x <= 7)).toBe(true);
   });
 
-  it("never fires before there is enough daily history for the EMA 200", () => {
-    const daily = candles(walk(150, 0.02, 0.004, 3), DAY, 9);
-    const hourly = candles(walk(600, 0.012, 0.0006, 7), HOUR, 13, START + 100 * DAY);
-    expect(trendBuyEvents(hourly, daily).some(Boolean)).toBe(false);
+  it("with a downtrend on the daily chart, the daily checks fail, so no candle scores above 5", () => {
+    const daily = candles(walk(400, 0.02, -0.004, 3), DAY, 9);
+    const hourly = candles(walk(800, 0.01, 0.0005, 5), HOUR, 11, START + 300 * DAY);
+    const { score } = trendBuyEvents(hourly, daily);
+    expect(Math.max(...score)).toBeLessThanOrEqual(5);
+  });
+
+  it("every fired alert has an uptrend and a score of at least the minimum", () => {
+    const daily = candles(walk(400, 0.02, 0.004, 3), DAY, 9);
+    const hourly = candles(walk(1500, 0.012, 0.0006, 7), HOUR, 13, START + 300 * DAY);
+    const { fired, score } = trendBuyEvents(hourly, daily);
+    const firedIdx = fired.map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
+    expect(firedIdx.length).toBeGreaterThan(0);
+    for (const i of firedIdx) expect(score[i]).toBeGreaterThanOrEqual(TREND_MIN_SCORE);
   });
 });
-

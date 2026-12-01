@@ -85,7 +85,8 @@ export function Charts() {
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#f5b942]" />EMA 9</span>
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#3b6cf5]" />EMA 21</span>
             </div>
-            <PriceChart candles={d.candles} lines={lines} height={phone() ? 300 : 420} />
+            <PriceChart candles={d.candles} lines={lines} markers={d.markers} height={phone() ? 300 : 420} />
+            <p className="mt-2 text-xs text-muted">Signals: green arrow under the candle = BUY (name shown), red arrow over the candle = SELL (name shown). Only completed candles, last 8 candles on the alert tabs.</p>
             <div className="mt-4 mb-1 text-xs text-muted">MACD 12, 26, 9</div>
             <PaneChart candles={d.candles} panes={macdPane} height={phone() ? 120 : 150} />
             <div className="mt-4 mb-1 text-xs text-muted">RSI 14 and its SMA 14 (level 32 marked)</div>

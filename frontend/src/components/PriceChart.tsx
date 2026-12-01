@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import { ColorType, createChart, type IChartApi, type UTCTimestamp } from "lightweight-charts";
-import type { Candle } from "../types";
+import { ColorType, createChart, type IChartApi, type SeriesMarker, type Time, type UTCTimestamp } from "lightweight-charts";
+import type { Candle, ChartMarker } from "../types";
 
 /** Shows the chart's time axis in IST wall-clock time. */
 const IST = 19_800;
@@ -43,15 +43,23 @@ function addLine(chart: IChartApi, candles: Candle[], l: Pane | Line, lineWidth 
 }
 
 /** Candles with EMA lines and volume at the bottom. */
-export function PriceChart({ candles, lines, height = 420 }: { candles: Candle[]; lines: Line[]; height?: number }) {
+export function PriceChart({ candles, lines, markers = [], height = 420 }: { candles: Candle[]; lines: Line[]; markers?: ChartMarker[]; height?: number }) {
   const ref = useChart(height, (chart) => {
     const cs = chart.addCandlestickSeries({ upColor: "#22c58b", downColor: "#ef4a5c", borderVisible: false, wickUpColor: "#22c58b", wickDownColor: "#ef4a5c" });
     cs.setData(candles.map((c) => ({ time: toT(c.time), open: c.open, high: c.high, low: c.low, close: c.close })));
+    // One marker per candle: buy names below the candle (green arrow), sell names above it (red arrow).
+    const byBar = new Map<number, ChartMarker[]>();
+    markers.forEach((m) => { const list = byBar.get(candles[m.index]?.time ?? -1) ?? []; if (candles[m.index]) { list.push(m); byBar.set(candles[m.index].time, list); } });
+    const ms: SeriesMarker<Time>[] = [...byBar.entries()].sort((a, b) => a[0] - b[0]).map(([t, list]) => {
+      const buy = list.some((m) => m.side === "buy");
+      return { time: toT(t), position: buy ? "belowBar" : "aboveBar", color: buy ? "#22c58b" : "#ef4a5c", shape: buy ? "arrowUp" : "arrowDown", text: list.map((m) => m.label).join(" · ") };
+    });
+    cs.setMarkers(ms);
     lines.forEach((l) => addLine(chart, candles, l));
     const vol = chart.addHistogramSeries({ priceFormat: { type: "volume" }, priceScaleId: "vol", priceLineVisible: false, lastValueVisible: false });
     chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 }, borderVisible: false });
     vol.setData(candles.map((c) => ({ time: toT(c.time), value: c.volume, color: c.close >= c.open ? "rgba(34,197,139,0.35)" : "rgba(239,74,92,0.35)" })));
-  }, [candles, lines, height]);
+  }, [candles, lines, height, markers]);
   if (candles.length === 0) return <div className="flex items-center justify-center text-sm text-muted" style={{ height }}>No candles yet.</div>;
   return <div ref={ref} className="w-full" style={{ height }} />;
 }

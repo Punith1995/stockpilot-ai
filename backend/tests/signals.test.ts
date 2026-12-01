@@ -28,33 +28,30 @@ describe("alert tabs", () => {
     expect(eventsFor(f).tab2[2]).toBe(true);
   });
 
-  it("tab 2 does not fire when the MACD cross does not start below -1.0", () => {
-    const f = frame({ closes: [10, 10, 12, 13, 14], ema9: n(8, 9, 10, 11, 12), ema21: n(9, 9.5, 9.8, 10.5, 11), macdLine: n(-1, -0.5, 0.2, 0.4, 0.5), macdSignal: n(0, 0, 0, 0.1, 0.2) });
+  it("tab 2 does not fire when the MACD cross starts above the zero line", () => {
+    const f = frame({ closes: [10, 10, 12, 13, 14], ema9: n(8, 9, 10, 11, 12), ema21: n(9, 9.5, 9.8, 10.5, 11), macdLine: n(0.2, 0.5, 1.2, 1.4, 1.5), macdSignal: n(0, 1.0, 1.0, 1.1, 1.2) });
     expect(eventsFor(f).tab2[2]).toBe(false);
   });
 
-  it("tab 3 fires when RSI crosses above its SMA between 30 and 65, with a MACD cross from below -1.0 in the last 3 candles, in an uptrend", () => {
+  it("tab 3 fires when RSI crosses above its SMA at 50 or higher, in an uptrend", () => {
     const f = frame({
       closes: [10, 10, 12, 13, 14], ema9: n(8, 9, 10, 11, 12), ema21: n(9, 9.5, 9.8, 10.5, 11),
-      rsi14: n(40, 31, 33, 35, 36), rsiSma14: n(38, 35, 32, 36, 37),
-      macdLine: n(-2, -1.5, -0.5, 0.2, 0.4), macdSignal: n(-1, -1, -1, 0, 0),
+      rsi14: n(45, 48, 52, 55, 56), rsiSma14: n(46, 50, 50, 54, 55),
     });
     expect(eventsFor(f).tab3).toEqual([false, false, true, false, false]);
   });
 
-  it("tab 3 does not fire when RSI is above 65, and fires on an RSI cross alone", () => {
+  it("tab 3 has no upper limit, and does not fire when RSI is below 50", () => {
     const high = frame({
       closes: [10, 10, 12, 13, 14], ema9: n(8, 9, 10, 11, 12), ema21: n(9, 9.5, 9.8, 10.5, 11),
       rsi14: n(70, 60, 68, 69, 70), rsiSma14: n(68, 65, 66, 69, 69),
-      macdLine: n(-2, -1.5, -0.5, 0.2, 0.4), macdSignal: n(-1, -1, -1, 0, 0),
     });
-    expect(eventsFor(high).tab3[2]).toBe(false);
-    const shallow = frame({
+    expect(eventsFor(high).tab3[2]).toBe(true); // RSI 68 crosses its SMA: no upper limit
+    const low = frame({
       closes: [10, 10, 12, 13, 14], ema9: n(8, 9, 10, 11, 12), ema21: n(9, 9.5, 9.8, 10.5, 11),
       rsi14: n(40, 31, 33, 35, 36), rsiSma14: n(38, 35, 32, 36, 37),
-      macdLine: n(-0.5, -0.4, -0.3, 0.2, 0.4), macdSignal: n(-1, -1, -1, 0, 0),
     });
-    expect(eventsFor(shallow).tab3[2]).toBe(true);
+    expect(eventsFor(low).tab3[2]).toBe(false);
   });
 
   it("tab 4 fires when tab 1 and tab 2 both happened within 3 candles, on the second one", () => {
@@ -83,10 +80,10 @@ describe("alert tabs", () => {
     expect(ev.tab4[5]).toBe(false);
   });
 
-  it("tabStatus reports a firing within the last 3 closed candles", () => {
+  it("tabStatus reports a firing within the last 8 closed candles and how many candles ago", () => {
     const candles = [0, 1, 2, 3, 4].map((i) => ({ time: i * 1000, open: 1, high: 1, low: 1, close: 1, volume: 1 })) as Candle[];
     const ev = { tab1: [false, false, true, false, false], tab2: [false, false, false, false, false], tab3: [false, false, false, false, false], tab4: [false, false, false, false, false] };
-    expect(tabStatus(candles, ev).tab1).toEqual({ fired: true, at: 2000 });
+    expect(tabStatus(candles, ev).tab1).toEqual({ fired: true, at: 2000, barsAgo: 2 });
   });
 });
 
@@ -147,18 +144,18 @@ describe("sell alerts (mirror of buy, downtrend required)", () => {
     expect(eventsFor(f).sell2[2]).toBe(true);
   });
 
-  it("sell 2 does not fire when the MACD cross does not start above +1.0", () => {
-    const f = frame({ ...down, macdLine: n(1, 0.5, -0.4, -0.5, -0.6), macdSignal: n(0, 0, 0, -0.1, -0.2) });
+  it("sell 2 does not fire when the MACD cross starts below the zero line", () => {
+    const f = frame({ ...down, macdLine: n(-0.2, -0.5, -1.2, -1.4, -1.5), macdSignal: n(0, -1.0, -1.0, -1.1, -1.2) });
     expect(eventsFor(f).sell2.some(Boolean)).toBe(false);
   });
 
-  it("sell 3 fires when RSI crosses below its SMA between 35 and 70, with a MACD cross from above +1.0 in the last 3 candles", () => {
-    const f = frame({ ...down, macdLine: n(2, 1.5, -0.4, -0.5, -0.6), macdSignal: n(0, 0, 0, -0.1, -0.2), rsi14: n(60, 58, 52, 50, 49), rsiSma14: n(55, 56, 55, 52, 50) });
+  it("sell 3 fires when RSI crosses below its SMA at 50 or lower, in a downtrend", () => {
+    const f = frame({ ...down, rsi14: n(52, 51, 47, 46, 45), rsiSma14: n(50, 50, 50, 47, 46) });
     expect(eventsFor(f).sell3).toEqual([false, false, true, false, false]);
   });
 
-  it("sell 3 does not fire when RSI is above 70", () => {
-    const f = frame({ ...down, macdLine: n(2, 1.5, -0.4, -0.5, -0.6), macdSignal: n(0, 0, 0, -0.1, -0.2), rsi14: n(85, 82, 75, 74, 73), rsiSma14: n(80, 83, 78, 76, 74) });
+  it("sell 3 does not fire when RSI is above 50", () => {
+    const f = frame({ ...down, rsi14: n(70, 66, 58, 57, 56), rsiSma14: n(68, 65, 60, 58, 57) });
     expect(eventsFor(f).sell3.some(Boolean)).toBe(false);
   });
 
