@@ -11,6 +11,14 @@ import { requireAdmin } from "./middleware.js";
 import { YahooFundamentals, type Fundamentals } from "../fundamentals/yahoo.js";
 import { scoreFundamentals, type FundScore } from "../fundamentals/score.js";
 
+export interface LongPick {
+  symbol: string; group: Group; close: number;
+  ret52w: number | null; maxDrawdown52w: number | null; weeklyUptrend: boolean; weeklyMacdUp: boolean; weeklyRsi: number | null; techScore: number;
+  total: number;
+  fund: { score: number; max: number; known: number; label: string } | null;
+  fundError: string | null;
+}
+
 export interface SignalDeps { env: Env; market: MarketData; lists: IndexLists; scanner: Scanner }
 
 const symbolParam = z.string().regex(/^[A-Z0-9&-]{1,20}$/);
@@ -119,6 +127,43 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
   });
 
   /** Technical analysis for one stock on daily and weekly bars. Fundamentals are not available from Kite. */
+  /**
+   * Long-term picks from the latest scan: best weekly trend and last-year performance first.
+   * fundamentals=1 also reads Yahoo fundamentals for the top 30 (slow, and Yahoo may rate-limit).
+   */
+  r.get("/screener/long-term", async (req, res, next) => {
+    try {
+      const q = z.object({ group: groupParam.optional(), fundamentals: z.enum(["0", "1"]).default("0") }).parse(req.query);
+      const { rows, lastRunAt } = scanner.results("1D", q.group);
+      const withFund = q.fundamentals === "1";
+      const top = rows
+        .filter((r) => r.long)
+        .sort((a, b) => b.long!.techScore - a.long!.techScore || (b.long!.ret52w ?? -999) - (a.long!.ret52w ?? -999))
+        .slice(0, withFund ? 30 : 50);
+      const out: LongPick[] = [];
+      for (const r of top) {
+        const pick: LongPick = {
+          symbol: r.symbol, group: r.group, close: r.close, ...r.long!,
+          total: r.long!.techScore, fund: null, fundError: null,
+        };
+        if (withFund) {
+          const f = await fundamentalsFor(r.symbol);
+          if ("error" in f) pick.fundError = f.error;
+          else {
+            pick.fund = { score: f.score.score, max: f.score.max, known: f.score.known, label: f.score.label };
+            pick.total = r.long!.techScore + f.score.score;
+          }
+        }
+        out.push(pick);
+      }
+      out.sort((a, b) => b.total - a.total);
+      res.json({
+        lastRunAt, count: out.length, rows: out,
+        note: lastRunAt ? "Ranked from the last scan. Past performance does not predict future returns." : "Run a scan on the Alerts page first.",
+      });
+    } catch (e) { next(e); }
+  });
+
   r.get("/fundamentals/:symbol", async (req, res, next) => {
     try {
       const sym = symbolParam.parse(req.params.symbol);

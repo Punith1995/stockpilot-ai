@@ -19,7 +19,7 @@ import { smaSeries } from "./evaluate.js";
 
 export const VOLUME_AVG_BARS = 20;
 export const TREND_CHECKS = 7;
-export const TREND_MIN_SCORE = 5;
+export const TREND_MIN_SCORE = 4;
 
 export interface TrendScan {
   fired: boolean[]; // alert on this completed candle

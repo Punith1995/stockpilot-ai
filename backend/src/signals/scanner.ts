@@ -7,6 +7,7 @@ import type { MarketData } from "../data/market.js";
 import type { Group, IndexLists } from "./index-lists.js";
 import { candlesFor, loadedCandles, SCAN_TIMEFRAMES, type Timeframe } from "./timeframes.js";
 import { trendBuyEvents } from "./trend-pullback.js";
+import { longTermMetrics, type LongTerm } from "./long-term.js";
 import { computeFrame, eventsFor, lastClosedIndex, MIN_BARS, snapshotAt, tabStatus, technicalScore, type Snapshot, type TabKey, type TabStatus, type TechnicalScore } from "./evaluate.js";
 import type { Candle } from "../domain/candles.js";
 import { AppError } from "../utils/errors.js";
@@ -17,6 +18,7 @@ export interface ScanRow {
   tabs: Record<TabKey, TabStatus>;
   trendScore: number | null; // BUY TREND checks passed (0 to 7), 1-hour rows only
   dailyBars: number;
+  long: LongTerm | null; // weekly long-term metrics, daily rows only
   latest: Snapshot;
   daily: TechnicalScore | null;
   weekly: TechnicalScore | null;
@@ -112,6 +114,7 @@ export class Scanner {
     const weekly = candlesFor(this.market, symbol, "1W");
     const dailyScore = scoreLast(daily);
     const weeklyScore = scoreLast(weekly);
+    const longTerm = longTermMetrics(weekly);
 
     const out: ScanRow[] = [];
     for (const tf of SCAN_TIMEFRAMES) {
@@ -126,6 +129,7 @@ export class Scanner {
         close: latest.close, changePct: latest.changePct,
         tabs: tabStatus(candles, eventsFor(f, trend?.fired)), latest,
         trendScore: trend ? trend.score[i] ?? null : null, dailyBars: daily.length,
+        long: tf === "1D" ? longTerm : null,
         daily: dailyScore, weekly: weeklyScore,
       });
     }

@@ -16,7 +16,7 @@ import type { Candle } from "../domain/candles.js";
 export const RSI_MID = 50; // buy RSI must be at or above 50, sell RSI at or below 50
 export const MIN_BARS = 40; // enough for MACD (26 + 9) and RSI SMA (14) to settle; the app loads about 57 weeks of daily bars
 export const WINDOW = 3; // STRONG pairs Tab 1 and Tab 2 within this many candles
-export const LOOKBACK = 8; // single-event tabs count if they fired within this many closed candles
+export const LOOKBACK = 15; // single-event tabs count if they fired within this many closed candles
 
 export const TAB_LABELS: Record<TabKey, string> = {
   tab1: "BUY EMA", tab2: "BUY MACD", tab3: "BUY RSI", tab4: "BUY STRONG", tab5: "BUY TREND",

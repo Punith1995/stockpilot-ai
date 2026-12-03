@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { Card, Empty, Pill, fmt, tone } from "../components/ui";
 import { ErrorLine } from "../components/AdminNote";
-import type { AnalysisView, Group, RankRow, Snapshot, TechScore, TabKey, TabStatus } from "../types";
+import type { AnalysisView, Group, LongPick, RankRow, Snapshot, TechScore, TabKey, TabStatus } from "../types";
 
 const ALERT_NAMES: Record<TabKey, string> = { tab1: "EMA 9/21 buy", tab2: "MACD buy", tab3: "RSI SMA buy", tab4: "STRONG buy", tab5: "1H trend buy", sell1: "EMA 9/21 sell", sell2: "MACD sell", sell3: "RSI SMA sell", sell4: "STRONG sell" };
 const GROUPS: { value: "all" | Group; label: string }[] = [{ value: "all", label: "All" }, { value: "large", label: "Large cap" }, { value: "mid", label: "Mid cap" }, { value: "small", label: "Small cap" }];
@@ -95,6 +95,8 @@ export function Analysis() {
         </>
       )}
 
+      <LongTermPicks />
+
       <Card title="Ranking (daily score)">
         <div className="mb-4 flex flex-wrap gap-1">
           {GROUPS.map((g) => (
@@ -169,6 +171,64 @@ function FundamentalsCard({ f }: { f: AnalysisView["fundamentals"] }) {
         ))}
       </dl>
       <p className="mt-4 text-xs text-muted">Source: {f.source}, fetched {f.fetchedAt ? new Date(f.fetchedAt).toLocaleString("en-IN") : "recently"}. Unofficial data: can be wrong or unavailable. Not a recommendation.</p>
+    </Card>
+  );
+}
+
+/** Long-term picks: last-year performance and weekly trend from the latest scan, optionally with Yahoo fundamentals for the top 30. */
+function LongTermPicks() {
+  const [group, setGroup] = useState<"all" | Group>("all");
+  const [withFund, setWithFund] = useState(false);
+  const picks = useQuery({
+    queryKey: ["long-term", group, withFund],
+    queryFn: () => api<{ lastRunAt: string | null; count: number; rows: LongPick[]; note: string }>(
+      `/screener/long-term?fundamentals=${withFund ? 1 : 0}${group === "all" ? "" : `&group=${group}`}`),
+    staleTime: 5 * 60_000,
+  });
+  const btn = (on: boolean) => `rounded-md border px-3 py-1.5 text-xs ${on ? "border-accent bg-accent/15 text-[#7aa2ff]" : "border-line text-muted hover:bg-white/5"}`;
+  return (
+    <Card title="Long-term picks (last year and trend)" right={
+      <div className="flex flex-wrap gap-2">
+        {(["all", "large", "mid", "small"] as const).map((g) => (
+          <button key={g} onClick={() => setGroup(g)} className={btn(group === g)}>{g === "all" ? "All" : `${g[0].toUpperCase()}${g.slice(1)} cap`}</button>
+        ))}
+        <button onClick={() => setWithFund((v) => !v)} className={btn(withFund)}>{withFund ? "Fundamentals on" : "Add fundamentals (top 30)"}</button>
+      </div>
+    }>
+      <p className="mb-3 text-sm text-muted">
+        {picks.isLoading ? "Loading..." : picks.data?.note ?? ""} Checks (out of 5): weekly uptrend, weekly MACD above signal, weekly RSI 50 to 75, positive 1-year return, and no fall of 25% or more within the year. Fundamentals add up to 6 checks: ROE, debt to equity, margins, growth and P/E. This shows past performance and trend only; it does not predict future returns.
+      </p>
+      {picks.isError ? <ErrorLine error={picks.error} /> : (picks.data?.rows.length ?? 0) === 0 ? (
+        <Empty>{picks.isLoading ? "" : "No picks yet. Run a scan on the Alerts page first."}</Empty>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-muted">
+              <tr>
+                <th className="pb-2 font-medium">Stock</th><th className="pb-2 font-medium">Cap</th>
+                <th className="pb-2 text-right font-medium">Close</th><th className="pb-2 text-right font-medium">1-year return</th>
+                <th className="pb-2 text-right font-medium">Worst fall (1y)</th><th className="pb-2 font-medium">Weekly trend</th>
+                <th className="pb-2 text-right font-medium">Tech /5</th><th className="pb-2 font-medium">Fundamentals</th><th className="pb-2 text-right font-medium">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {picks.data!.rows.map((r) => (
+                <tr key={r.symbol} className="border-t border-line">
+                  <td className="py-2.5 font-semibold">{r.symbol}</td>
+                  <td className="py-2.5 capitalize text-muted">{r.group}</td>
+                  <td className="py-2.5 text-right">{fmt.inr(r.close)}</td>
+                  <td className={`py-2.5 text-right ${tone(r.ret52w)}`}>{fmt.pct(r.ret52w, 1)}</td>
+                  <td className="py-2.5 text-right text-down">{fmt.pct(r.maxDrawdown52w, 1)}</td>
+                  <td className="py-2.5">{r.weeklyUptrend && r.weeklyMacdUp ? <span className="text-up">Up, MACD up</span> : r.weeklyUptrend ? <span className="text-muted">Up</span> : <span className="text-muted">Not up</span>}</td>
+                  <td className="py-2.5 text-right">{r.techScore}</td>
+                  <td className="py-2.5">{r.fund ? `${r.fund.label} ${r.fund.score}/${r.fund.max}` : r.fundError ? <span className="text-xs text-muted" title={r.fundError}>unavailable</span> : <span className="text-muted">—</span>}</td>
+                  <td className="py-2.5 text-right font-semibold">{r.total}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </Card>
   );
 }
