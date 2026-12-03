@@ -175,7 +175,7 @@ function FundamentalsCard({ f }: { f: AnalysisView["fundamentals"] }) {
   );
 }
 
-/** Long-term picks: last-year performance and weekly trend from the latest scan, optionally with Yahoo fundamentals for the top 30. */
+/** Long-term picks: weekly trend and strength from the latest scan, optionally with fundamentals for the top 30. */
 function LongTermPicks() {
   const [group, setGroup] = useState<"all" | Group>("all");
   const [withFund, setWithFund] = useState(false);
@@ -187,7 +187,7 @@ function LongTermPicks() {
   });
   const btn = (on: boolean) => `rounded-md border px-3 py-1.5 text-xs ${on ? "border-accent bg-accent/15 text-[#7aa2ff]" : "border-line text-muted hover:bg-white/5"}`;
   return (
-    <Card title="Long-term picks (last year and trend)" right={
+    <Card title="Long-term picks (weekly trend)" right={
       <div className="flex flex-wrap gap-2">
         {(["all", "large", "mid", "small"] as const).map((g) => (
           <button key={g} onClick={() => setGroup(g)} className={btn(group === g)}>{g === "all" ? "All" : `${g[0].toUpperCase()}${g.slice(1)} cap`}</button>
@@ -196,7 +196,7 @@ function LongTermPicks() {
       </div>
     }>
       <p className="mb-3 text-sm text-muted">
-        {picks.isLoading ? "Loading..." : picks.data?.note ?? ""} Checks (out of 5): weekly uptrend, weekly MACD above signal, weekly RSI 50 to 75, positive 1-year return, and no fall of 25% or more within the year. Fundamentals add up to 6 checks: ROE, debt to equity, margins, growth and P/E. This shows past performance and trend only; it does not predict future returns.
+        {picks.isLoading ? "Loading..." : picks.data?.note ?? ""} Trend checks (out of 5): weekly uptrend, weekly MACD above signal, weekly RSI 50 to 75, weekly ADX above 20 with +DI above -DI, and weekly Supertrend bullish. One-year returns are not used for ranking. This shows trend strength only; it does not predict future returns.
       </p>
       {picks.isError ? <ErrorLine error={picks.error} /> : (picks.data?.rows.length ?? 0) === 0 ? (
         <Empty>{picks.isLoading ? "" : "No picks yet. Run a scan on the Alerts page first."}</Empty>
@@ -206,8 +206,8 @@ function LongTermPicks() {
             <thead className="text-left text-xs text-muted">
               <tr>
                 <th className="pb-2 font-medium">Stock</th><th className="pb-2 font-medium">Cap</th>
-                <th className="pb-2 text-right font-medium">Close</th><th className="pb-2 text-right font-medium">1-year return</th>
-                <th className="pb-2 text-right font-medium">Worst fall (1y)</th><th className="pb-2 font-medium">Weekly trend</th>
+                <th className="pb-2 text-right font-medium">Close</th><th className="pb-2 font-medium">Weekly trend</th>
+                <th className="pb-2 text-right font-medium">Weekly ADX</th>
                 <th className="pb-2 text-right font-medium">Tech /5</th><th className="pb-2 font-medium">Fundamentals</th><th className="pb-2 text-right font-medium">Total</th>
               </tr>
             </thead>
@@ -217,9 +217,8 @@ function LongTermPicks() {
                   <td className="py-2.5 font-semibold">{r.symbol}</td>
                   <td className="py-2.5 capitalize text-muted">{r.group}</td>
                   <td className="py-2.5 text-right">{fmt.inr(r.close)}</td>
-                  <td className={`py-2.5 text-right ${tone(r.ret52w)}`}>{fmt.pct(r.ret52w, 1)}</td>
-                  <td className="py-2.5 text-right text-down">{fmt.pct(r.maxDrawdown52w, 1)}</td>
-                  <td className="py-2.5">{r.weeklyUptrend && r.weeklyMacdUp ? <span className="text-up">Up, MACD up</span> : r.weeklyUptrend ? <span className="text-muted">Up</span> : <span className="text-muted">Not up</span>}</td>
+                  <td className="py-2.5">{r.weeklyUptrend && r.weeklyMacdUp && r.weeklySupertrendUp ? <span className="text-up">Up, MACD up, Supertrend up</span> : r.weeklyUptrend ? <span className="text-muted">Up</span> : <span className="text-muted">Not up</span>}</td>
+                  <td className="py-2.5 text-right">{r.weeklyAdx ?? "—"}</td>
                   <td className="py-2.5 text-right">{r.techScore}</td>
                   <td className="py-2.5">{r.fund ? `${r.fund.label} ${r.fund.score}/${r.fund.max}` : r.fundError ? <span className="text-xs text-muted" title={r.fundError}>unavailable</span> : <span className="text-muted">—</span>}</td>
                   <td className="py-2.5 text-right font-semibold">{r.total}</td>

@@ -7,7 +7,8 @@ import type { MarketData } from "../data/market.js";
 import type { Group, IndexLists } from "./index-lists.js";
 import { candlesFor, loadedCandles, SCAN_TIMEFRAMES, type Timeframe } from "./timeframes.js";
 import { longTermMetrics, type LongTerm } from "./long-term.js";
-import { computeFrame, eventsFor, lastClosedIndex, MIN_BARS, snapshotAt, tabStatus, technicalScore, type Snapshot, type TabKey, type TabStatus, type TechnicalScore } from "./evaluate.js";
+import { computeFrame, eventsFor, lastClosedIndex, LOOKBACK, MIN_BARS, snapshotAt, tabStatus, technicalScore, type Snapshot, type TabKey, type TabStatus, type TechnicalScore } from "./evaluate.js";
+import { runDonchian, runRsiAdxSupertrend, strategyStatus, type StrategyStatus } from "./strategy-pack.js";
 import type { Candle } from "../domain/candles.js";
 import { AppError } from "../utils/errors.js";
 
@@ -15,6 +16,7 @@ export interface ScanRow {
   symbol: string; group: Group; timeframe: Timeframe; time: number;
   close: number; changePct: number | null;
   tabs: Record<TabKey, TabStatus>;
+  strategies: { rsiAdxSupertrend: StrategyStatus; donchian: StrategyStatus } | null; // daily rows only
   dailyBars: number;
   long: LongTerm | null; // weekly long-term metrics, daily rows only
   latest: Snapshot;
@@ -23,6 +25,14 @@ export interface ScanRow {
 }
 
 export type Trigger = "manual" | "auto";
+
+/** One fresh BUY or SELL from a strategy. Kept in memory with the scan results. */
+export interface SignalLogEntry {
+  key: string; symbol: string; group: Group; strategy: "rsiAdxSupertrend" | "donchian";
+  signal: "BUY" | "SELL"; time: number; close: number; loggedAt: string;
+  levels: { entry: number; stop: number; target1: number; target2: number; trailingStop: number } | null;
+}
+const LOG_LIMIT = 1000;
 
 export interface ScanRun {
   id: string; trigger: Trigger; groups: Group[]; timeframes: Timeframe[];
@@ -38,8 +48,31 @@ export class Scanner {
   private lastFinished: ScanRun | null = null;
   private cancelRequested = false;
   private seq = 0;
+  private log: SignalLogEntry[] = [];
+  private logKeys = new Set<string>();
 
   constructor(private market: MarketData, private lists: IndexLists) {}
+
+  /** Historical record of fresh strategy BUY and SELL signals, newest first. */
+  signalLog(strategy?: SignalLogEntry["strategy"]): SignalLogEntry[] {
+    return this.log.filter((e) => !strategy || e.strategy === strategy);
+  }
+
+  private recordSignals(rows: ScanRow[]): void {
+    const loggedAt = new Date().toISOString();
+    for (const r of rows) {
+      if (!r.strategies) continue;
+      for (const strategy of ["rsiAdxSupertrend", "donchian"] as const) {
+        const s = r.strategies[strategy];
+        if (!s.fresh || (s.signal !== "BUY" && s.signal !== "SELL") || s.at == null) continue;
+        const key = `${r.symbol}|${strategy}|${s.signal}|${s.at}`;
+        if (this.logKeys.has(key)) continue; // a re-scan of the same candle is not a new alert
+        this.logKeys.add(key);
+        this.log.unshift({ key, symbol: r.symbol, group: r.group, strategy, signal: s.signal, time: s.at, close: r.close, loggedAt, levels: s.levels });
+      }
+    }
+    if (this.log.length > LOG_LIMIT) for (const e of this.log.splice(LOG_LIMIT)) this.logKeys.delete(e.key);
+  }
 
   /** The running scan, or the most recent finished one. */
   get state(): ScanRun | null { return this.current ?? this.lastFinished; }
@@ -99,6 +132,7 @@ export class Scanner {
         const kept = (this.rows.get(tf) ?? []).filter((r) => !run.groups.includes(r.group));
         this.rows.set(tf, [...kept, ...fresh.get(tf)!]);
       }
+      this.recordSignals(fresh.get("1D") ?? []);
       this.lastRunAt = run.finishedAt;
       this.lastFinished = run;
       this.current = null;
@@ -121,10 +155,14 @@ export class Scanner {
       if (i < MIN_BARS - 1) continue;
       const f = computeFrame(candles);
       const latest = snapshotAt(candles, f, i);
+      const strategies = tf === "1D" ? {
+        rsiAdxSupertrend: strategyStatus("rsi-adx-supertrend", candles, runRsiAdxSupertrend(candles), LOOKBACK),
+        donchian: strategyStatus("donchian", candles, runDonchian(candles), LOOKBACK),
+      } : null;
       out.push({
         symbol, group, timeframe: tf, time: candles[i].time,
         close: latest.close, changePct: latest.changePct,
-        tabs: tabStatus(candles, eventsFor(f)), latest,
+        tabs: tabStatus(candles, eventsFor(f)), latest, strategies,
         dailyBars: daily.length,
         long: tf === "1D" ? longTerm : null,
         daily: dailyScore, weekly: weeklyScore,

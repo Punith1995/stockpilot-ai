@@ -14,6 +14,7 @@ export function Charts() {
   const symbol = (params.get("symbol") ?? "RELIANCE").toUpperCase();
   const tf = TFS.includes(params.get("tf") ?? "") ? (params.get("tf") as string) : "1D";
   const [draft, setDraft] = useState("");
+  const [overlay, setOverlay] = useState({ donchian: false, supertrend: false });
 
   const data = useQuery({
     queryKey: ["chart-data", symbol, tf],
@@ -25,7 +26,14 @@ export function Charts() {
   const lines: Line[] = useMemo(() => d ? [
     { name: "EMA 9", color: "#f5b942", values: d.ema9 },
     { name: "EMA 21", color: "#3b6cf5", values: d.ema21 },
-  ] : [], [d]);
+    ...(overlay.donchian ? [
+      { name: "Donchian upper", color: "#22c58b", values: d.bands.donchianUpper },
+      { name: "Donchian middle", color: "#8a94a6", values: d.bands.donchianMiddle },
+      { name: "Donchian lower", color: "#ef4a5c", values: d.bands.donchianLower },
+    ] : []),
+    ...(overlay.supertrend ? [{ name: "Supertrend", color: "#e879f9", values: d.bands.supertrend }] : []),
+  ] : [], [d, overlay]);
+  const recentSignals = useMemo(() => d ? [...d.markers].sort((a, b) => b.time - a.time).slice(0, 12) : [], [d]);
   const macdPane: Pane[] = useMemo(() => d ? [
     { name: "Histogram", color: "", values: d.macdHist, kind: "hist" },
     { name: "MACD", color: "#3b6cf5", values: d.macd },
@@ -81,12 +89,32 @@ export function Charts() {
       }>
         {data.isLoading ? <p className="py-20 text-center text-sm text-muted">Loading candles…</p> : !d ? <Empty>Pick a stock.</Empty> : (
           <>
-            <div className="mb-2 flex flex-wrap gap-3 text-xs text-muted">
+            <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted">
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#f5b942]" />EMA 9</span>
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#3b6cf5]" />EMA 21</span>
+              <button onClick={() => setOverlay((o) => ({ ...o, donchian: !o.donchian }))} aria-pressed={overlay.donchian}
+                className={`rounded-md border px-2 py-1 ${overlay.donchian ? "border-accent bg-accent/15 text-[#7aa2ff]" : "border-line"}`}>Donchian bands</button>
+              <button onClick={() => setOverlay((o) => ({ ...o, supertrend: !o.supertrend }))} aria-pressed={overlay.supertrend}
+                className={`rounded-md border px-2 py-1 ${overlay.supertrend ? "border-accent bg-accent/15 text-[#7aa2ff]" : "border-line"}`}>Supertrend</button>
             </div>
             <PriceChart candles={d.candles} lines={lines} markers={d.markers} height={phone() ? 300 : 420} />
-            <p className="mt-2 text-xs text-muted">Signals: green arrow under the candle = BUY (name shown), red arrow over the candle = SELL (name shown). Only completed daily candles.</p>
+            <p className="mt-2 text-xs text-muted">Signals: green arrow under the candle = BUY (name shown), red arrow over the candle = SELL (name shown). Covers every alert tab and both strategies, on completed daily candles. Alerts only: nothing is ordered.</p>
+            {recentSignals.length > 0 ? (
+              <div className="mt-3 overflow-x-auto">
+                <p className="mb-1 text-xs text-muted">Latest signals on this chart</p>
+                <table className="w-full text-xs">
+                  <tbody>
+                    {recentSignals.map((m) => (
+                      <tr key={`${m.time}-${m.label}`} className="border-t border-line">
+                        <td className="py-1.5 text-muted">{fmt.time(m.time)}</td>
+                        <td className={`py-1.5 font-semibold ${m.side === "buy" ? "text-up" : "text-down"}`}>{m.side === "buy" ? "BUY" : "SELL"}</td>
+                        <td className="py-1.5">{m.label}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="mt-3 text-xs text-muted">No BUY or SELL signals on this chart yet.</p>}
             <div className="mt-4 mb-1 text-xs text-muted">MACD 12, 26, 9</div>
             <PaneChart candles={d.candles} panes={macdPane} height={phone() ? 120 : 150} />
             <div className="mt-4 mb-1 text-xs text-muted">RSI 14 and its SMA 14 (level 32 marked)</div>

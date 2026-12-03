@@ -4,6 +4,7 @@ import type { Env } from "../config/env.js";
 import type { MarketData } from "../data/market.js";
 import type { IndexLists, Group } from "../signals/index-lists.js";
 import { Scanner } from "../signals/scanner.js";
+import { runDonchian, runRsiAdxSupertrend } from "../signals/strategy-pack.js";
 import { candlesFor, loadedCandles, SCAN_TIMEFRAMES, type Timeframe } from "../signals/timeframes.js";
 import { computeFrame, eventsFor, lastClosedIndex, MIN_BARS, snapshotAt, TAB_KEYS, TAB_LABELS, tabStatus, technicalScore } from "../signals/evaluate.js";
 import { requireAdmin } from "./middleware.js";
@@ -12,7 +13,7 @@ import { scoreFundamentals, type FundScore } from "../fundamentals/score.js";
 
 export interface LongPick {
   symbol: string; group: Group; close: number;
-  ret52w: number | null; maxDrawdown52w: number | null; weeklyUptrend: boolean; weeklyMacdUp: boolean; weeklyRsi: number | null; techScore: number;
+  weeklyUptrend: boolean; weeklySupertrendUp: boolean; weeklyMacdUp: boolean; weeklyRsi: number | null; weeklyAdx: number | null; techScore: number;
   total: number;
   fund: { score: number; max: number; known: number; label: string } | null;
   fundError: string | null;
@@ -79,20 +80,26 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
       const f = computeFrame(candles);
       const from = Math.max(0, candles.length - 300);
       const slice = candles.slice(from);
-      // Buy and sell markers for every tab, on completed candles only.
+      // Buy and sell markers for every alert tab and both strategies, on completed candles only.
       const ev = eventsFor(f);
       const last = lastClosedIndex(candles);
+      const s1 = runRsiAdxSupertrend(candles), s2 = runDonchian(candles);
       const markers: { index: number; time: number; label: string; side: "buy" | "sell" }[] = [];
       for (let j = from; j <= last; j++) {
         for (const k of TAB_KEYS) {
           if (!ev[k][j]) continue;
-          markers.push({
-            index: j - from, time: candles[j].time,
-            label: TAB_LABELS[k],
-            side: k.startsWith("sell") ? "sell" : "buy",
-          });
+          markers.push({ index: j - from, time: candles[j].time, label: TAB_LABELS[k], side: k.startsWith("sell") ? "sell" : "buy" });
         }
+        if (s1.buy[j]) markers.push({ index: j - from, time: candles[j].time, label: "STRATEGY 1 BUY", side: "buy" });
+        if (s1.sell[j]) markers.push({ index: j - from, time: candles[j].time, label: "STRATEGY 1 SELL", side: "sell" });
+        if (s2.buy[j]) markers.push({ index: j - from, time: candles[j].time, label: "STRATEGY 2 BUY", side: "buy" });
+        if (s2.sell[j]) markers.push({ index: j - from, time: candles[j].time, label: "STRATEGY 2 SELL", side: "sell" });
       }
+      const sliceOf = (a: (number | null)[]) => a.slice(from);
+      const bands = {
+        donchianUpper: sliceOf(s2.lines.donchianUpper), donchianMiddle: sliceOf(s2.lines.donchianMiddle), donchianLower: sliceOf(s2.lines.donchianLower),
+        supertrend: sliceOf(s1.lines.supertrend),
+      };
       res.json({
         markers,
         symbol: sym, timeframe: tf, group: lists.groupOf(sym),
@@ -101,6 +108,7 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
         ema9: f.ema9.slice(from), ema21: f.ema21.slice(from),
         macd: f.macdLine.slice(from), macdSignal: f.macdSignal.slice(from), macdHist: f.macdHist.slice(from),
         rsi14: f.rsi14.slice(from), rsiSma14: f.rsiSma14.slice(from),
+        bands,
       });
     } catch (e) { next(e); }
   });
@@ -125,7 +133,7 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
 
   /** Technical analysis for one stock on daily and weekly bars. Fundamentals are not available from Kite. */
   /**
-   * Long-term picks from the latest scan: best weekly trend and last-year performance first.
+   * Long-term picks from the latest scan: strongest weekly trend first. Past one-year returns are not used.
    * fundamentals=1 also reads Yahoo fundamentals for the top 30 (slow, and Yahoo may rate-limit).
    */
   r.get("/screener/long-term", async (req, res, next) => {
@@ -135,7 +143,7 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
       const withFund = q.fundamentals === "1";
       const top = rows
         .filter((r) => r.long)
-        .sort((a, b) => b.long!.techScore - a.long!.techScore || (b.long!.ret52w ?? -999) - (a.long!.ret52w ?? -999))
+        .sort((a, b) => b.long!.techScore - a.long!.techScore || (b.long!.weeklyAdx ?? 0) - (a.long!.weeklyAdx ?? 0))
         .slice(0, withFund ? 30 : 50);
       const out: LongPick[] = [];
       for (const r of top) {
@@ -158,6 +166,15 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
         lastRunAt, count: out.length, rows: out,
         note: lastRunAt ? "Ranked from the last scan. Past performance does not predict future returns." : "Run a scan on the Alerts page first.",
       });
+    } catch (e) { next(e); }
+  });
+
+  /** Historical record of fresh strategy BUY and SELL alerts, newest first. */
+  r.get("/signals/log", (req, res, next) => {
+    try {
+      const q = z.object({ strategy: z.enum(["rsiAdxSupertrend", "donchian"]).optional() }).parse(req.query);
+      const entries = scanner.signalLog(q.strategy);
+      res.json({ count: entries.length, entries, note: "Alerts only. No orders are placed. Recorded in memory since the server last started." });
     } catch (e) { next(e); }
   });
 

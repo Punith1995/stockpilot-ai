@@ -217,3 +217,51 @@ export function lastCrossAbove(a: Series, b: Series, i: number, lookback: number
   for (let j = i; j >= Math.max(1, i - lookback + 1); j--) if (crossedAbove(a, b, j)) return j;
   return null;
 }
+
+/**
+ * Supertrend (ATR `period`, band multiplier `mult`).
+ * dir: 1 = bullish (price above the lower band), -1 = bearish, null during warm-up.
+ * line: the trailing band that acts as the stop: the lower band when bullish, the upper band when bearish.
+ * Uses only bars up to i.
+ */
+export function supertrend(candles: Candle[], period = 10, mult = 3): { dir: (1 | -1 | null)[]; line: Series } {
+  const a = atr(candles, period);
+  const n = candles.length;
+  const dir: (1 | -1 | null)[] = new Array(n).fill(null);
+  const line = nulls(n);
+  let finalUpper = NaN, finalLower = NaN, prevClose = NaN, d: 1 | -1 = 1;
+  for (let i = 0; i < n; i++) {
+    const av = a[i];
+    if (av == null) continue;
+    const mid = (candles[i].high + candles[i].low) / 2;
+    const up = mid + mult * av, low = mid - mult * av;
+    finalUpper = Number.isNaN(finalUpper) || up < finalUpper || prevClose > finalUpper ? up : finalUpper;
+    finalLower = Number.isNaN(finalLower) || low > finalLower || prevClose < finalLower ? low : finalLower;
+    if (d === -1 && candles[i].close > finalUpper) d = 1;
+    else if (d === 1 && candles[i].close < finalLower) d = -1;
+    dir[i] = d;
+    line[i] = d === 1 ? finalLower : finalUpper;
+    prevClose = candles[i].close;
+  }
+  return { dir, line };
+}
+
+/**
+ * Donchian channel over the previous `period` bars. Bar i itself is excluded, so a close
+ * above `upper[i]` is a breakout of the prior range.
+ */
+export function donchian(candles: Candle[], period = 20): { upper: Series; lower: Series; middle: Series } {
+  const n = candles.length;
+  const upper = nulls(n), lower = nulls(n), middle = nulls(n);
+  for (let i = period; i < n; i++) {
+    let hi = -Infinity, lo = Infinity;
+    for (let j = i - period; j < i; j++) {
+      hi = Math.max(hi, candles[j].high);
+      lo = Math.min(lo, candles[j].low);
+    }
+    upper[i] = hi;
+    lower[i] = lo;
+    middle[i] = (hi + lo) / 2;
+  }
+  return { upper, lower, middle };
+}

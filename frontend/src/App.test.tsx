@@ -51,7 +51,7 @@ describe("admin token storage", () => {
 describe("app shell", () => {
   beforeEach(() => mockApi());
 
-  it("opens the alerts page at the root with its ten tabs (5 buy, 5 sell)", async () => {
+  it("opens the alerts page at the root with its ten tabs (4 buy, 4 sell, 2 strategy)", async () => {
     renderAt("/");
     expect(await screen.findByRole("tablist", { name: "Alert tabs" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /^STRONG: EMA \+ MACD/ })).toBeInTheDocument();
