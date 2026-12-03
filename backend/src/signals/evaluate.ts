@@ -7,7 +7,8 @@
  *  Tab 2 / Sell 2: MACD line crosses above / below its signal line, starting from the zero line (MACD was below 0 / above 0 on the candle before).
  *  Tab 3 / Sell 3: RSI(14) crosses above / below its SMA(14) while RSI is at or above / below 50.
  *  Tab 4 / Sell 4 (strong): Tab 1 and Tab 2 (or Sell 1 and Sell 2) both fire within the last 3 candles, the second completing on this candle.
- *  Tab 5: see trend-pullback.ts (1-hour candles only).
+ *  Tab 5 / Sell 5 (all): Tab 1, Tab 2, Tab 3 and Tab 4 (or the sell mirrors) have all fired within the last 3 candles.
+ *    It fires on the candle where that becomes true, so it is not repeated while the four stay in the window.
  *  A tab alert counts when it fired within the last LOOKBACK closed candles; barsAgo says how many candles ago.
  */
 import { crossedAbove, crossedBelow, ema, macd, rsi, type Series } from "../indicators/index.js";
@@ -16,11 +17,11 @@ import type { Candle } from "../domain/candles.js";
 export const RSI_MID = 50; // buy RSI must be at or above 50, sell RSI at or below 50
 export const MIN_BARS = 40; // enough for MACD (26 + 9) and RSI SMA (14) to settle; the app loads about 57 weeks of daily bars
 export const WINDOW = 3; // STRONG pairs Tab 1 and Tab 2 within this many candles
-export const LOOKBACK = 15; // single-event tabs count if they fired within this many closed candles
+export const LOOKBACK = 2; // an alert counts only if it fired within this many closed candles (recent crosses only)
 
 export const TAB_LABELS: Record<TabKey, string> = {
-  tab1: "BUY EMA", tab2: "BUY MACD", tab3: "BUY RSI", tab4: "BUY STRONG", tab5: "BUY TREND",
-  sell1: "SELL EMA", sell2: "SELL MACD", sell3: "SELL RSI", sell4: "SELL STRONG",
+  tab1: "BUY EMA", tab2: "BUY MACD", tab3: "BUY RSI", tab4: "BUY STRONG", tab5: "BUY ALL",
+  sell1: "SELL EMA", sell2: "SELL MACD", sell3: "SELL RSI", sell4: "SELL STRONG", sell5: "SELL ALL",
 };
 
 export interface Frame {
@@ -34,7 +35,7 @@ export interface Frame {
   rsiSma14: Series;
 }
 
-export const TAB_KEYS = ["tab1", "tab2", "tab3", "tab4", "tab5", "sell1", "sell2", "sell3", "sell4"] as const;
+export const TAB_KEYS = ["tab1", "tab2", "tab3", "tab4", "tab5", "sell1", "sell2", "sell3", "sell4", "sell5"] as const;
 export type TabKey = (typeof TAB_KEYS)[number];
 export type Events = Record<TabKey, boolean[]>;
 
@@ -83,8 +84,7 @@ export function downtrendAt(f: Frame, i: number): boolean {
 }
 
 /** Every bar's event flags. Tab 4 / Sell 4 are true only on the bar where the second of the pair completes. */
-/** tab5 comes from the hourly trend check (trend-pullback.ts); it is false when not supplied, e.g. on daily and weekly views. */
-export function eventsFor(f: Frame, tab5?: boolean[]): Events {
+export function eventsFor(f: Frame): Events {
   const n = f.closes.length;
   const ev = Object.fromEntries(TAB_KEYS.map((k) => [k, [] as boolean[]])) as Events;
   const anyIn = (arr: boolean[], i: number) => { for (let j = Math.max(0, i - WINDOW + 1); j <= i; j++) if (arr[j]) return true; return false; };
@@ -108,7 +108,16 @@ export function eventsFor(f: Frame, tab5?: boolean[]): Events {
     ev.tab4.push((ev.tab1[i] && anyIn(ev.tab2, i)) || (ev.tab2[i] && anyIn(ev.tab1, i)));
     ev.sell4.push((ev.sell1[i] && anyIn(ev.sell2, i)) || (ev.sell2[i] && anyIn(ev.sell1, i)));
   }
-  ev.tab5 = tab5 ?? new Array(n).fill(false);
+  // All four at once: each must have fired within the window. Fires only on the candle where the set becomes complete.
+  const buyRaw: boolean[] = [], sellRaw: boolean[] = [];
+  for (let i = 0; i < n; i++) {
+    buyRaw.push(anyIn(ev.tab1, i) && anyIn(ev.tab2, i) && anyIn(ev.tab3, i) && anyIn(ev.tab4, i));
+    sellRaw.push(anyIn(ev.sell1, i) && anyIn(ev.sell2, i) && anyIn(ev.sell3, i) && anyIn(ev.sell4, i));
+  }
+  for (let i = 0; i < n; i++) {
+    ev.tab5.push(buyRaw[i] && !(i > 0 && buyRaw[i - 1]));
+    ev.sell5.push(sellRaw[i] && !(i > 0 && sellRaw[i - 1]));
+  }
   return ev;
 }
 

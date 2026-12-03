@@ -1,12 +1,11 @@
 /**
  * Background scan of the index lists across ALL timeframes in one pass.
- * Each stock is loaded from Kite once, then scored on 1h, 1D and 1W.
+ * Each stock is loaded from Kite once, then scored on daily candles (plus weekly for the long-term view).
  * One scan runs at a time. Results are kept in memory.
  */
 import type { MarketData } from "../data/market.js";
 import type { Group, IndexLists } from "./index-lists.js";
 import { candlesFor, loadedCandles, SCAN_TIMEFRAMES, type Timeframe } from "./timeframes.js";
-import { trendBuyEvents } from "./trend-pullback.js";
 import { longTermMetrics, type LongTerm } from "./long-term.js";
 import { computeFrame, eventsFor, lastClosedIndex, MIN_BARS, snapshotAt, tabStatus, technicalScore, type Snapshot, type TabKey, type TabStatus, type TechnicalScore } from "./evaluate.js";
 import type { Candle } from "../domain/candles.js";
@@ -16,7 +15,6 @@ export interface ScanRow {
   symbol: string; group: Group; timeframe: Timeframe; time: number;
   close: number; changePct: number | null;
   tabs: Record<TabKey, TabStatus>;
-  trendScore: number | null; // BUY TREND checks passed (0 to 7), 1-hour rows only
   dailyBars: number;
   long: LongTerm | null; // weekly long-term metrics, daily rows only
   latest: Snapshot;
@@ -123,12 +121,11 @@ export class Scanner {
       if (i < MIN_BARS - 1) continue;
       const f = computeFrame(candles);
       const latest = snapshotAt(candles, f, i);
-      const trend = tf === "1h" ? trendBuyEvents(candles, daily) : null;
       out.push({
         symbol, group, timeframe: tf, time: candles[i].time,
         close: latest.close, changePct: latest.changePct,
-        tabs: tabStatus(candles, eventsFor(f, trend?.fired)), latest,
-        trendScore: trend ? trend.score[i] ?? null : null, dailyBars: daily.length,
+        tabs: tabStatus(candles, eventsFor(f)), latest,
+        dailyBars: daily.length,
         long: tf === "1D" ? longTerm : null,
         daily: dailyScore, weekly: weeklyScore,
       });

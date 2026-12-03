@@ -80,10 +80,27 @@ describe("alert tabs", () => {
     expect(ev.tab4[5]).toBe(false);
   });
 
-  it("tabStatus reports a firing within the last 8 closed candles and how many candles ago", () => {
+  it("tabStatus counts only the last LOOKBACK closed candles (recent crosses only)", () => {
     const candles = [0, 1, 2, 3, 4].map((i) => ({ time: i * 1000, open: 1, high: 1, low: 1, close: 1, volume: 1 })) as Candle[];
-    const ev = { tab1: [false, false, true, false, false], tab2: [false, false, false, false, false], tab3: [false, false, false, false, false], tab4: [false, false, false, false, false] };
-    expect(tabStatus(candles, ev).tab1).toEqual({ fired: true, at: 2000, barsAgo: 2 });
+    const none = [false, false, false, false, false];
+    const recent = { tab1: [false, false, false, true, false], tab2: none, tab3: none, tab4: none };
+    expect(tabStatus(candles, recent).tab1).toEqual({ fired: true, at: 3000, barsAgo: 1 });
+    const old = { tab1: [false, false, true, false, false], tab2: none, tab3: none, tab4: none };
+    expect(tabStatus(candles, old).tab1).toEqual({ fired: false, at: null, barsAgo: null });
+  });
+
+  it("buy all fires once, on the candle where EMA, MACD, RSI and STRONG are all recent", () => {
+    const f = frame({
+      closes: [10, 10, 12, 13, 14, 15],
+      ema9: n(8, 9, 10, 11, 12, 13), ema21: n(9, 9.5, 9.8, 10.5, 11, 11.5),
+      macdLine: n(-2, -1.5, -1.2, 0.4, 0.5, 0.6), macdSignal: n(0, 0, 0, 0.1, 0.2, 0.3),
+      rsi14: n(40, 45, 48, 52, 56, 58), rsiSma14: n(50, 50, 50, 50, 50, 50),
+    });
+    const ev = eventsFor(f);
+    expect(ev.tab4.some(Boolean)).toBe(true);
+    const fired = ev.tab5.map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
+    expect(fired.length).toBe(1);
+    expect(ev.tab5[fired[0]]).toBe(true);
   });
 });
 

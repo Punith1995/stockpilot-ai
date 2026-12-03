@@ -6,7 +6,7 @@ import { Card, Empty, Pill, fmt, tone } from "../components/ui";
 import { PaneChart, PriceChart, type Line, type Pane } from "../components/PriceChart";
 import type { ChartData } from "../types";
 
-const TFS = ["1h", "1D"];
+const TFS = ["1D"];
 const phone = () => typeof window !== "undefined" && window.innerWidth < 640;
 
 export function Charts() {
@@ -86,7 +86,7 @@ export function Charts() {
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#3b6cf5]" />EMA 21</span>
             </div>
             <PriceChart candles={d.candles} lines={lines} markers={d.markers} height={phone() ? 300 : 420} />
-            <p className="mt-2 text-xs text-muted">Signals: green arrow under the candle = BUY (name shown), red arrow over the candle = SELL (name shown). Only completed candles, last 8 candles on the alert tabs.</p>
+            <p className="mt-2 text-xs text-muted">Signals: green arrow under the candle = BUY (name shown), red arrow over the candle = SELL (name shown). Only completed daily candles.</p>
             <div className="mt-4 mb-1 text-xs text-muted">MACD 12, 26, 9</div>
             <PaneChart candles={d.candles} panes={macdPane} height={phone() ? 120 : 150} />
             <div className="mt-4 mb-1 text-xs text-muted">RSI 14 and its SMA 14 (level 32 marked)</div>

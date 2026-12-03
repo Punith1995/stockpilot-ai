@@ -1,10 +1,10 @@
 /** Candles for each timeframe, built only from live Kite data. Never falls back to sample data. */
-import { aggregate, DAY_MS, IST_OFFSET_MS, type AggregatedCandle, type Candle } from "../domain/candles.js";
+import { DAY_MS, IST_OFFSET_MS, type AggregatedCandle, type Candle } from "../domain/candles.js";
 import type { MarketData } from "../data/market.js";
 import { AppError } from "../utils/errors.js";
 
-/** Timeframes shown and scanned: 1 hour and daily. */
-export const SCAN_TIMEFRAMES = ["1h", "1D"] as const;
+/** Timeframes shown and scanned: daily only. */
+export const SCAN_TIMEFRAMES = ["1D"] as const;
 /** 1W is used only for the long-term (weekly) view on the Analysis page, not offered as a scan timeframe. */
 export type Timeframe = (typeof SCAN_TIMEFRAMES)[number] | "1W";
 
@@ -32,7 +32,6 @@ export function aggregateWeekly(daily: Candle[]): AggregatedCandle[] {
 /** Candles for one timeframe. Assumes the stock has already been loaded. */
 export function candlesFor(market: MarketData, sym: string, tf: Timeframe): Candle[] {
   switch (tf) {
-    case "1h": return aggregate(market.bars(sym, 60), 1, 60);
     case "1D": return market.dailyBars(sym, 400);
     case "1W": return aggregateWeekly(market.dailyBars(sym, 400));
   }

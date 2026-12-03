@@ -51,11 +51,11 @@ describe("admin token storage", () => {
 describe("app shell", () => {
   beforeEach(() => mockApi());
 
-  it("opens the alerts page at the root with its nine tabs (5 buy, 4 sell)", async () => {
+  it("opens the alerts page at the root with its ten tabs (5 buy, 5 sell)", async () => {
     renderAt("/");
     expect(await screen.findByRole("tablist", { name: "Alert tabs" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /^STRONG: EMA \+ MACD/ })).toBeInTheDocument();
-    expect(screen.getAllByRole("tab")).toHaveLength(9);
+    expect(screen.getAllByRole("tab")).toHaveLength(10);
   });
 
   it("shows the analysis page with its search", async () => {
