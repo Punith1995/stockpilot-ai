@@ -8,10 +8,15 @@ import { emaTrendCross } from "./ema-trend-cross.js";
 import { macdTrendPullback } from "./macd-trend-pullback.js";
 import { dualMomentum, momentum30, qualityValue } from "./portfolio.js";
 import { postEarningsDrift, rsi2Pullback, trendTemplate } from "./swing.js";
+import { confluence, donchianBreakout, rsiAdxSupertrend, strongEmaMacd } from "./alert-strategies.js";
 
-/** Numbered as in the brief: 1 to 6, then 7 (EMA 9/21) and 8 (MACD pullback). */
+/**
+ * 1 to 6 from the brief, 7 (EMA 9/21) and 8 (MACD pullback), then the app's earlier alert types:
+ * 9 STRONG, 10 BUY ALL, 11 RSI + ADX + Supertrend, 12 Donchian breakout.
+ */
 export const STRATEGIES: StrategyDef[] = [
   momentum30, qualityValue, dualMomentum, trendTemplate, rsi2Pullback, postEarningsDrift, emaTrendCross, macdTrendPullback,
+  strongEmaMacd, confluence, rsiAdxSupertrend, donchianBreakout,
 ].map((s) => s as unknown as StrategyDef);
 
 export function registerStrategy(def: StrategyDef): void {

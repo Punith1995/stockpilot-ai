@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { atr, avgPrior, adx, ema, macd, percentileRanks, rollingMax, rollingMin, rollingVol, roc, rsi, rsScore, sma } from "../src/engine/indicators.js";
 import { fillCosts, slipped } from "../src/engine/costs.js";
-import { adjustWeights, killSwitchTripped, regimeMultiplier, stopFor, swingQty } from "../src/engine/risk.js";
+import { adjustWeights, regimeMultiplier, stopFor, swingQty } from "../src/engine/risk.js";
 import { parseEngineConfig } from "../src/engine/config.js";
 import { barsFromCandles, isoToDay, dayToIso, suspectGaps } from "../src/engine/data/bars.js";
 import { nextTradingDays, weekday } from "../src/engine/data/calendar.js";
@@ -131,13 +131,10 @@ describe("risk manager", () => {
     expect(r.weights.get("ETF")).toBe(0.4);
   });
 
-  it("halves exposure below the 200-day average and trips the kill switch at 1.5× the backtest drawdown", () => {
+  it("halves exposure when NIFTY 50 is below its 200-day average", () => {
     expect(regimeMultiplier(cfg.risk, 90, 100, true)).toBe(0.5);
     expect(regimeMultiplier(cfg.risk, 110, 100, true)).toBe(1);
     expect(regimeMultiplier(cfg.risk, 90, 100, false)).toBe(1);
-    expect(killSwitchTripped(cfg.risk, 31, 20)).toBe(true);
-    expect(killSwitchTripped(cfg.risk, 29, 20)).toBe(false);
-    expect(killSwitchTripped(cfg.risk, 50, null)).toBe(false);
   });
 });
 

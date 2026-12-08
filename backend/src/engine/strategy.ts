@@ -4,7 +4,7 @@
  *
  * Two kinds:
  *  - portfolio: on rebalance days, target weights for the whole holding list (momentum, quality-value, dual momentum)
- *  - swing: per-stock entry and exit rules checked every day (trend template, RSI-2, earnings drift, EMA cross, MACD pullback)
+ *  - swing: per-stock entry and exit rules checked every day (all the others). These also produce the daily alerts.
  *
  * To add a strategy, see backend/README.md ("Adding a strategy").
  */
@@ -108,6 +108,8 @@ export interface SwingRules<P extends Params, S> {
   prepareMarket?(data: Dataset, p: P): unknown;
   entry(s: S, env: SwingEnv<P>, market: unknown): EntryIntent | null;
   exit(s: S, env: SwingEnv<P>, pos: Position, market: unknown): { reason: string; fraction?: number } | null;
+  /** Optional trailing stop: a new stop level for an open position (it is only ever raised). */
+  trail?(s: S, env: SwingEnv<P>, pos: Position, market: unknown): number | null;
   /** Symbols to check for entries today. */
   candidates(ctx: StrategyCtx<P>): Iterable<string>;
 }
@@ -137,8 +139,11 @@ export function swingStrategy<P extends Params, S>(
         const i = barToday(ctx.data, pos.symbol, ctx.d);
         const s = prep.perSymbol.get(pos.symbol);
         if (i < 0 || !s) continue;
-        const ex = rules.exit(s, { ctx, b: ctx.data.bars.get(pos.symbol)!, i, symbol: pos.symbol }, pos, prep.market);
-        if (ex) out.push({ symbol: pos.symbol, action: "SELL", reason: ex.reason, fraction: ex.fraction });
+        const env = { ctx, b: ctx.data.bars.get(pos.symbol)!, i, symbol: pos.symbol };
+        const ex = rules.exit(s, env, pos, prep.market);
+        if (ex) { out.push({ symbol: pos.symbol, action: "SELL", reason: ex.reason, fraction: ex.fraction }); continue; }
+        const level = rules.trail?.(s, env, pos, prep.market);
+        if (level != null && Number.isFinite(level)) out.push({ symbol: pos.symbol, action: "STOP", reason: "trailing stop", stopLevel: level });
       }
       const entries: (Signal & { rank: number })[] = [];
       for (const sym of rules.candidates(ctx)) {

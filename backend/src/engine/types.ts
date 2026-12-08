@@ -73,9 +73,11 @@ export interface StopSpec {
   maxPct?: number; // stop no lower than fill × (1 − maxPct / 100)
 }
 
-export interface TargetSpec { r: number; fraction: number; breakeven: boolean }
+/** Partial profit at r × risk; optionally the rest at secondR × risk. */
+export interface TargetSpec { r: number; fraction: number; breakeven: boolean; secondR?: number }
 
-export type Action = "BUY" | "SELL";
+/** BUY and SELL fill at the next open. STOP raises an open position's stop (trailing stop), from the next day. */
+export type Action = "BUY" | "SELL" | "STOP";
 
 /** One strategy output: what to do at the next open and why. */
 export interface Signal {
@@ -88,6 +90,7 @@ export interface Signal {
   maxHoldDays?: number; // swing entries: exit at the close after this many trading days
   maxEntryPrice?: number; // skip the fill if the next open is above this
   fraction?: number; // SELL: share of the position to sell (default all)
+  stopLevel?: number; // STOP: the new stop (only ever raised)
   tag?: string; // e.g. "Entry A"
 }
 
@@ -102,7 +105,7 @@ export interface Position {
   stop: number | null;
   initialStop: number | null;
   riskPerShare: number | null;
-  target: { price: number; fraction: number; breakeven: boolean; done: boolean } | null;
+  target: { price: number; fraction: number; breakeven: boolean; done: boolean; secondPrice: number | null } | null;
   maxHoldDays: number | null;
   tag: string | null;
   reason: string;

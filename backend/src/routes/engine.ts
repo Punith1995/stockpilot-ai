@@ -1,6 +1,6 @@
 /**
- * Strategy engine API. Changes need the admin token; reads do not.
- * Paper trading only: no route here can place, modify or cancel a real order.
+ * Engine routes: strategies, price history, the daily scan (signals), backtests, the ranking,
+ * charts and stock reports. Changes need the admin token; reads do not. No route places an order.
  */
 import express, { Router } from "express";
 import { z } from "zod";
@@ -11,32 +11,38 @@ import { STRATEGIES } from "../engine/strategies/index.js";
 import { equityCsv, tradesCsv } from "../engine/backtest/run.js";
 import { DATA_FILES, type DataFileKind } from "../engine/data/reference.js";
 import { dayToIso } from "../engine/data/bars.js";
+import type { Group } from "../signals/index-lists.js";
 import { AppError } from "../utils/errors.js";
 
 const idParam = z.string().regex(/^[a-z0-9-]{1,40}$/);
-const jobParam = z.string().regex(/^(backtest|compare|paper)-\d{1,6}$/);
+const symbolParam = z.string().regex(/^[A-Z0-9&-]{1,20}$/);
+const jobParam = z.string().regex(/^(backtest|compare)-\d{1,6}$/);
 const dateParam = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const paramValues = z.record(z.union([z.number(), z.string().max(200), z.boolean()]));
+const groupsParam = z.enum(["all", "large", "mid", "small"]);
 
 export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }): Router {
   const r = Router();
   const admin = requireAdmin(env.ADMIN_TOKEN);
-  const bigJson = express.json({ limit: "8mb" });
   const csvText = express.text({ type: ["text/*", "application/csv", "application/octet-stream"], limit: "8mb" });
+  const nameOf = (id: string) => STRATEGIES.find((s) => s.id === id)?.name ?? id;
+  const numberOf = (id: string) => STRATEGIES.findIndex((s) => s.id === id) + 1;
 
   const describe = (id: string) => {
     const def = engine.strategy(id);
+    const rank = engine.compare?.rows.find((x) => x.id === id);
     return {
-      id: def.id, name: def.name, summary: def.summary, kind: def.kind, rebalance: def.rebalance,
-      number: STRATEGIES.indexOf(def) + 1,
+      id: def.id, number: numberOf(id), name: def.name, summary: def.summary, kind: def.kind, rebalance: def.rebalance,
       params: engine.params(id), defaults: def.defaults, choices: def.choices ?? {}, edited: engine.edited(id),
       scenarios: def.scenarios.map((s) => s.name), requires: def.requires,
-      inPaperBooks: engine.paper.books().filter((b) => b.strategies.includes(id)).map((b) => b.id),
+      rank: rank ? { rank: rank.rank, status: rank.status, score: rank.score, why: rank.why } : null,
     };
   };
 
+  // ------------------------------------------------------------------ strategies
+
   r.get("/engine/strategies", (_req, res) => {
-    res.json({ items: STRATEGIES.map((s) => describe(s.id)), note: "Parameters come from each strategy's defaults, then backend/config/engine.json, then your edits here (edits reset on restart)." });
+    res.json({ items: STRATEGIES.map((s) => describe(s.id)), note: "Settings come from each strategy's defaults, then backend/config/engine.json, then your edits here (edits reset when the server restarts)." });
   });
 
   r.put("/engine/strategies/:id/params", admin, (req, res, next) => {
@@ -48,16 +54,12 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
   });
 
   r.delete("/engine/strategies/:id/params", admin, (req, res, next) => {
-    try {
-      const id = idParam.parse(req.params.id);
-      engine.resetParams(id);
-      res.json(describe(id));
-    } catch (e) { next(e); }
+    try { const id = idParam.parse(req.params.id); engine.resetParams(id); res.json(describe(id)); } catch (e) { next(e); }
   });
 
   r.get("/engine/config", (_req, res) => {
-    const { costs, risk, backtest, data, capital } = engine.cfg;
-    res.json({ capital, costs, risk, backtest, data, books: engine.paper.books(), note: "Edit backend/config/engine.json to change these, then redeploy." });
+    const { costs, risk, backtest, data, capital, scan, ranking } = engine.cfg;
+    res.json({ capital, costs, risk, backtest, data, scan, ranking, note: "Edit backend/config/engine.json to change these, then redeploy." });
   });
 
   // ------------------------------------------------------------------ data
@@ -73,7 +75,7 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
 
   r.post("/engine/data/stop", admin, (_req, res) => { engine.history.stop(); res.json({ ok: true }); });
 
-  /** Upload one of your CSV files: constituents, fundamentals or results. Kept until restart; commit it to backend/data to keep it. */
+  /** Upload one of your CSV files. Kept until restart; put it in backend/data to keep it. */
   r.post("/engine/data/files/:kind", admin, csvText, (req, res, next) => {
     try {
       const kind = z.enum(["constituents", "fundamentals", "results"]).parse(req.params.kind) as DataFileKind;
@@ -82,12 +84,61 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
     } catch (e) { next(e); }
   });
 
+  // ------------------------------------------------------------------ scan and signals
+
+  r.post("/engine/scan", admin, (req, res, next) => {
+    try {
+      const g = groupsParam.parse(req.body?.group ?? "all");
+      const groups: Group[] = g === "all" ? ["large", "mid", "small"] : [g];
+      res.status(202).json(engine.startScan(groups));
+    } catch (e) { next(e); }
+  });
+
+  r.get("/engine/scan", (_req, res) => {
+    const s = engine.scan;
+    const lists = engine.lists;
+    const tag = (symbol: string) => ({ group: lists.groupOf(symbol), sector: lists.sectorOf(symbol) });
+    res.json({
+      job: engine.scanJob,
+      result: s && {
+        finishedAt: s.finishedAt, groups: s.groups, lastDate: dayToIso(s.lastDay), lookback: s.lookback, regime: s.regime,
+        signals: s.signals.map((x) => ({ ...x, ...tag(x.symbol), date: dayToIso(x.day), strategyName: nameOf(x.strategyId), strategyNumber: numberOf(x.strategyId) })),
+        holdings: s.holdings.map((x) => ({ ...x, ...tag(x.symbol), entryDate: dayToIso(x.entryDay), strategyName: nameOf(x.strategyId), strategyNumber: numberOf(x.strategyId) })),
+        portfolios: s.portfolios.map((p) => ({ ...p, number: numberOf(p.strategyId), picks: p.picks.map((x) => ({ ...x, ...tag(x.symbol) })) })),
+        stocks: s.stocks.map((x) => ({ ...x, ...tag(x.symbol) })),
+        skipped: s.skipped.map((x) => ({ ...x, strategyName: nameOf(x.strategyId) })),
+      },
+      note: "Alerts only: place trades yourself in your broker app. A BUY means: buy at the next open, with the stop and targets shown.",
+    });
+  });
+
+  r.get("/engine/leaderboard", (_req, res) => {
+    res.json({ result: engine.compare, ranking: engine.cfg.ranking, note: "Ranked by out-of-sample Sharpe ratio after costs. Past results do not promise future returns." });
+  });
+
+  // ------------------------------------------------------------------ charts and stock reports
+
+  r.get("/engine/chart/:symbol", async (req, res, next) => {
+    try { res.json(await engine.chart(symbolParam.parse(req.params.symbol))); } catch (e) { next(e); }
+  });
+
+  r.get("/engine/stock/:symbol", async (req, res, next) => {
+    try {
+      const out = await engine.stock(symbolParam.parse(req.params.symbol));
+      res.json({
+        ...out,
+        signals: out.signals.map((x) => ({ ...x, date: dayToIso(x.day), strategyName: nameOf(x.strategyId) })),
+        holdings: out.holdings.map((x) => ({ ...x, entryDate: dayToIso(x.entryDay), strategyName: nameOf(x.strategyId) })),
+      });
+    } catch (e) { next(e); }
+  });
+
   // ------------------------------------------------------------------ backtests
 
   r.post("/engine/backtests", admin, (req, res, next) => {
     try {
       const body = z.object({
-        strategies: z.array(idParam).min(1).max(8),
+        strategies: z.array(idParam).min(1).max(12),
         years: z.number().min(1).max(25).optional(),
         from: dateParam.optional(), to: dateParam.optional(),
         capital: z.number().min(10_000).max(1e10).optional(),
@@ -101,7 +152,7 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
 
   r.post("/engine/compare", admin, (req, res, next) => {
     try {
-      const body = z.object({ years: z.number().min(1).max(25).optional() }).parse(req.body ?? {});
+      const body = z.object({ years: z.number().min(2).max(25).optional() }).parse(req.body ?? {});
       const job = engine.startCompare(body.years);
       res.status(202).json({ id: job.id, status: job.status });
     } catch (e) { next(e); }
@@ -109,7 +160,7 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
 
   r.get("/engine/jobs", (_req, res) => res.json({ items: engine.jobList() }));
 
-  /** A job with its result. Backtest equity is thinned to at most ~1,500 points and the trade list to the last 500 (the CSVs have everything). */
+  /** A job and its result. Equity is thinned to about 1,500 points and trades to the last 500 (the CSVs have everything). */
   r.get("/engine/jobs/:id", (req, res, next) => {
     try {
       const job = engine.job(jobParam.parse(req.params.id));
@@ -117,6 +168,7 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
       const result = job.result as BacktestResult;
       const eq = result.run.equity;
       const step = Math.max(1, Math.ceil(eq.length / 1500));
+      let peak = -Infinity;
       res.json({
         ...job,
         result: {
@@ -124,7 +176,8 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
           run: {
             ...result.run,
             from: dayToIso(result.run.fromDay), to: dayToIso(result.run.toDay),
-            equity: eq.filter((_, k) => k % step === 0 || k === eq.length - 1).map((p) => ({ date: dayToIso(p.day), equity: p.equity, invested: p.invested })),
+            equity: eq.map((p) => { peak = Math.max(peak, p.equity); return { date: dayToIso(p.day), equity: p.equity, drawdownPct: Math.round(((peak - p.equity) / peak) * 1000) / 10 }; })
+              .filter((_, k) => k % step === 0 || k === eq.length - 1),
             trades: result.run.trades.slice(-500).map((t) => ({ ...t, entryDate: dayToIso(t.entryDay), exitDate: dayToIso(t.exitDay) })),
             tradeCount: result.run.trades.length,
             open: result.run.open.map((o) => ({ ...o, entryDate: dayToIso(o.entryDay) })),
@@ -142,81 +195,10 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
     return job.result as BacktestResult;
   };
   r.get("/engine/jobs/:id/equity.csv", (req, res, next) => {
-    try {
-      const out = equityCsv(csvJob(req).run.equity);
-      res.type("text/csv").attachment(`${req.params.id}-equity.csv`).send(out);
-    } catch (e) { next(e); }
+    try { res.type("text/csv").attachment(`${req.params.id}-equity.csv`).send(equityCsv(csvJob(req).run.equity)); } catch (e) { next(e); }
   });
   r.get("/engine/jobs/:id/trades.csv", (req, res, next) => {
-    try {
-      const out = tradesCsv(csvJob(req).run.trades);
-      res.type("text/csv").attachment(`${req.params.id}-trades.csv`).send(out);
-    } catch (e) { next(e); }
-  });
-
-  // ------------------------------------------------------------------ paper
-
-  r.get("/engine/paper", (_req, res) => {
-    const st = engine.paper.state;
-    const data = engine.history.index;
-    const lastClose = (sym: string) => {
-      const b = engine.history.bars().get(sym);
-      return b && b.length ? b.c[b.length - 1] : null;
-    };
-    const books = engine.paper.books().map((spec) => {
-      const b = st.books[spec.id];
-      const last = b?.equity[b.equity.length - 1] ?? null;
-      return {
-        ...spec,
-        strategyNames: spec.strategies.map((id) => STRATEGIES.find((s) => s.id === id)?.name ?? id),
-        started: Boolean(b?.lastDay != null),
-        lastDate: b?.lastDay != null ? dayToIso(b.lastDay) : null,
-        cash: b?.cash ?? spec.capital,
-        equity: last?.equity ?? spec.capital,
-        pnl: (last?.equity ?? spec.capital) - spec.capital,
-        positions: (b?.positions ?? []).map((p) => {
-          const lc = lastClose(p.symbol);
-          return { ...p, entryDate: dayToIso(p.entryDay), lastClose: lc, unrealized: lc != null ? Math.round((lc - p.entryPrice) * p.qty) : null };
-        }),
-        pending: (b?.pending ?? []).map((o) => ({ strategyId: o.strategyId, signalDate: dayToIso(o.signalDay), ...o.signal })),
-        trades: (b?.trades ?? []).slice(-100).reverse().map((t) => ({ ...t, entryDate: dayToIso(t.entryDay), exitDate: dayToIso(t.exitDay) })),
-        journal: (b?.journal ?? []).slice(-150).reverse().map((j) => ({ ...j, date: dayToIso(j.day) })),
-        equityCurve: (b?.equity ?? []).slice(-500).map((p) => ({ date: dayToIso(p.day), equity: p.equity })),
-        paused: b?.paused ?? [],
-        drawdowns: b?.strategyPnl ?? {},
-        killSwitchRef: Object.fromEntries(spec.strategies.map((id) => [id, st.backtestDd[id]?.maxDrawdownPct ?? null])),
-      };
-    });
-    res.json({
-      mode: "PAPER", lastRunAt: st.lastRunAt, killSwitchMultiple: engine.cfg.risk.killSwitchMultiple, job: engine.paperJob && { ...engine.paperJob, result: engine.paperJob.result },
-      latestDataDate: data?.length ? dayToIso(data.day[data.length - 1]) : null, books,
-      note: "Paper trading only: no real orders. State is in memory; the app keeps a backup in this browser.",
-    });
-  });
-
-  r.post("/engine/paper/run", admin, (_req, res, next) => {
-    try { res.status(202).json(engine.startPaperRun()); } catch (e) { next(e); }
-  });
-
-  r.post("/engine/paper/reset", admin, (_req, res) => { engine.paper.reset(); res.json({ ok: true }); });
-
-  r.get("/engine/paper/export", (_req, res) => {
-    res.attachment(`stockpilot-paper-${new Date().toISOString().slice(0, 10)}.json`).json(engine.paper.export());
-  });
-
-  r.post("/engine/paper/import", admin, bigJson, (req, res, next) => {
-    try {
-      engine.paper.import(req.body);
-      res.json({ ok: true, lastRunAt: engine.paper.state.lastRunAt });
-    } catch (e) { next(new AppError(400, "BAD_BACKUP", (e as Error).message)); }
-  });
-
-  r.post("/engine/paper/books/:book/resume/:strategy", admin, (req, res, next) => {
-    try {
-      const ok = engine.paper.resume(idParam.parse(req.params.book), idParam.parse(req.params.strategy));
-      if (!ok) throw new AppError(404, "NOT_PAUSED", "That strategy is not paused in that book");
-      res.json({ ok });
-    } catch (e) { next(e); }
+    try { res.type("text/csv").attachment(`${req.params.id}-trades.csv`).send(tradesCsv(csvJob(req).run.trades)); } catch (e) { next(e); }
   });
 
   return r;

@@ -5,7 +5,6 @@
  *  - Max open swing positions per book.
  *  - Regime filter: when NIFTY 50 is below its 200-day average, equity exposure is cut by the multiplier
  *    (swing: risk per trade is scaled; portfolio: target weights are scaled, the rest stays in cash).
- *  - Kill switch: a strategy is paused when its paper drawdown exceeds killSwitchMultiple × its backtest max drawdown.
  */
 import type { RiskConfig } from "./config.js";
 import type { StopSpec } from "./types.js";
@@ -84,10 +83,4 @@ export function regimeMultiplier(cfg: RiskConfig, indexClose: number, indexMa: n
   if (!cfg.regimeFilter.enabled || !strategyUsesFilter) return 1;
   if (!Number.isFinite(indexMa)) return 1;
   return indexClose < indexMa ? cfg.regimeFilter.exposureMultiplier : 1;
-}
-
-/** True when the strategy should be paused. Without a backtest drawdown there is nothing to compare against. */
-export function killSwitchTripped(cfg: RiskConfig, liveDrawdownPct: number, backtestMaxDrawdownPct: number | null): boolean {
-  if (backtestMaxDrawdownPct == null || backtestMaxDrawdownPct <= 0) return false;
-  return liveDrawdownPct > cfg.killSwitchMultiple * backtestMaxDrawdownPct;
 }

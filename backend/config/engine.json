@@ -1,5 +1,5 @@
 {
-  "_note": "Single config for the strategy engine. Every rate and parameter lives here. Paper trading only: nothing in the engine places a real order.",
+  "_note": "Single config for the strategy engine: every rate and parameter lives here. Alerts and backtests only: this app never places an order.",
   "capital": 1000000,
   "costs": {
     "_source": "Zerodha equity delivery charges, checked Dec 2026 on zerodha.com/charges. Re-check before relying on results.",
@@ -20,32 +20,44 @@
     "maxPositionPct": 20,
     "maxSectorPct": 25,
     "maxSwingPositions": 10,
-    "regimeFilter": { "enabled": true, "maPeriod": 200, "exposureMultiplier": 0.5 },
-    "killSwitchMultiple": 1.5
+    "regimeFilter": {
+      "enabled": true,
+      "maPeriod": 200,
+      "exposureMultiplier": 0.5
+    }
   },
   "backtest": {
     "years": 10,
     "riskFreePct": 6.5,
     "oosFraction": 0.3,
-    "walkForward": { "trainYears": 3, "testYears": 1 }
+    "walkForward": {
+      "trainYears": 3,
+      "testYears": 1
+    }
+  },
+  "scan": {
+    "_note": "A signal counts as new for `lookback` daily candles.",
+    "lookback": 2,
+    "historyYears": 1.6,
+    "holdWindowDays": 260
+  },
+  "ranking": {
+    "_note": "Strategies are ranked by out-of-sample Sharpe from the comparison backtest. Fewer closed trades than minPositions, or fewer years than minYears, is too little evidence to rank.",
+    "minPositions": 20,
+    "minYears": 3,
+    "topCount": 3
   },
   "data": {
     "indexName": "NIFTY 50",
     "historyYears": 11,
     "suspectGapPct": 25,
-    "etfs": ["NIFTYBEES", "GOLDBEES", "BANKBEES", "JUNIORBEES"],
+    "etfs": [
+      "NIFTYBEES",
+      "GOLDBEES",
+      "BANKBEES",
+      "JUNIORBEES"
+    ],
     "holidays": []
   },
-  "strategies": {},
-  "paper": {
-    "books": [
-      { "id": "swing-trend", "name": "EMA + MACD trend (shared limits)", "strategies": ["ema-trend-cross", "macd-trend-pullback"], "capital": 500000 },
-      { "id": "momentum", "name": "Momentum 30", "strategies": ["momentum-30"], "capital": 500000 },
-      { "id": "quality-value", "name": "Quality-Value", "strategies": ["quality-value"], "capital": 500000 },
-      { "id": "dual-momentum", "name": "Dual momentum", "strategies": ["dual-momentum"], "capital": 200000 },
-      { "id": "trend-template", "name": "Trend-template breakout", "strategies": ["trend-template"], "capital": 500000 },
-      { "id": "rsi2", "name": "RSI-2 pullback", "strategies": ["rsi2-pullback"], "capital": 300000 },
-      { "id": "pead", "name": "Post-earnings drift", "strategies": ["post-earnings-drift"], "capital": 300000 }
-    ]
-  }
+  "strategies": {}
 }

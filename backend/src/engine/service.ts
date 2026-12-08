@@ -1,38 +1,29 @@
 /**
- * The engine as the app sees it: config, parameter edits, reference data (your CSV files),
- * price history, backtests and paper books. All state is in memory (free Render plan, no database).
+ * The engine as the app sees it: config, parameter edits, your CSV files, price history, the daily
+ * scan, backtests, the strategy ranking and chart data. Alerts and backtests only: no orders.
+ * All state is in memory (free Render plan, no database).
  */
-import type { Candle } from "../domain/candles.js";
-import type { IndexLists } from "../signals/index-lists.js";
-import type { EventOverrides } from "../signals/evaluate.js";
+import type { IndexLists, Group } from "../signals/index-lists.js";
+import { AppError } from "../utils/errors.js";
 import { loadEngineConfig, type EngineConfig } from "./config.js";
 import {
   buildUniverse, parseConstituentsHistory, parseFundamentals, parseResultsCalendar, readDataFile,
   type DataFileKind, type MembershipRow,
 } from "./data/reference.js";
-import { singleStockEvents } from "./single-stock.js";
 import { HistoryStore, type HistorySource } from "./data/history.js";
 import { buildDataset } from "./data/dataset.js";
-import { dayToIso } from "./data/bars.js";
+import { barsFromCandles, barsToCandles, dayToIso, istDay } from "./data/bars.js";
 import { inOutSample, rangeFor, readiness, runRange, sensitivity, walkForward, type RunResult, type ScenarioRow, type SplitResult, type WalkForward } from "./backtest/run.js";
-import type { Metrics } from "./backtest/metrics.js";
-import { PaperExecutor, type BookRunReport } from "./paper/executor.js";
-import type { Dataset } from "./types.js";
 import { configParams, mergeParams, STRATEGIES, strategyById } from "./strategies/index.js";
+import { rankStrategies, type CompareRow, type RankRow } from "./leaderboard.js";
+import { runScan, type ScanResult } from "./scan.js";
+import { singleStockEvents } from "./single-stock.js";
+import { fundamentalsFor, longTermMetrics, technicalSnapshot } from "./analysis.js";
+import { adx, ema, macd, rollingMax, rollingMin, rsi, sma, supertrend } from "./indicators.js";
 import type { Params, StrategyDef } from "./strategy.js";
-import type { FundamentalsTable, ResultsCalendar, Universe, UniverseId } from "./types.js";
-import { AppError } from "../utils/errors.js";
+import type { Bars, Dataset, FundamentalsTable, ResultsCalendar, Universe, UniverseId } from "./types.js";
 
-export interface ReferenceStatus {
-  kind: DataFileKind;
-  source: "file" | "upload" | null;
-  rows: number;
-  errors: string[];
-  note: string;
-}
-
-/** Strategy used by each overridden alert tab. */
-export const TAB_STRATEGIES = { ema: "ema-trend-cross", macd: "macd-trend-pullback" } as const;
+export interface ReferenceStatus { kind: DataFileKind; source: "file" | "upload" | null; rows: number; errors: string[]; note: string }
 
 export interface BacktestRequest {
   strategies: string[];
@@ -53,11 +44,11 @@ export interface BacktestResult {
   sensitivity: ScenarioRow[] | null;
 }
 
-export interface CompareRow { id: string; name: string; blocked: string | null; warnings: string[]; metrics: Metrics | null; outOfSample: Metrics | null }
+export interface CompareResult { rows: RankRow[]; from: string; to: string; years: number; warnings: string[]; finishedAt: string }
 
 export interface Job<T> {
   id: string;
-  kind: "backtest" | "compare" | "paper";
+  kind: "backtest" | "compare";
   status: "running" | "done" | "failed";
   progress: string;
   startedAt: string;
@@ -67,26 +58,28 @@ export interface Job<T> {
   result: T | null;
 }
 
+export interface ScanJob { id: string; status: "running" | "done" | "failed"; progress: string; groups: Group[]; startedAt: string; finishedAt: string | null; error: string | null }
+
 const MAX_JOBS = 12;
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
 export class Engine {
   readonly cfg: EngineConfig;
   readonly history: HistoryStore;
-  readonly paper: PaperExecutor;
-  private jobs: Job<unknown>[] = [];
-  private jobSeq = 0;
-  paperJob: Job<{ reports: BookRunReport[]; dataDay: string | null }> | null = null;
   private edits = new Map<string, Record<string, unknown>>();
   constituents: MembershipRow[] = [];
   fundamentals: FundamentalsTable | null = null;
   results: ResultsCalendar | null = null;
   private refStatus = new Map<DataFileKind, ReferenceStatus>();
+  private jobs: Job<unknown>[] = [];
+  private jobSeq = 0;
+  scanJob: ScanJob | null = null;
+  scan: (ScanResult & { finishedAt: string; groups: Group[] }) | null = null;
+  compare: CompareResult | null = null;
 
-  constructor(readonly lists: IndexLists, source: HistorySource | null = null, cfg?: EngineConfig, readFiles = true) {
+  constructor(readonly lists: IndexLists, private source: HistorySource | null = null, cfg?: EngineConfig, readFiles = true) {
     this.cfg = cfg ?? loadEngineConfig();
     this.history = new HistoryStore(source ?? { connected: false, fetchDaily: async () => [], fetchIndexDaily: async () => [] }, this.cfg.data.indexName);
-    this.paper = new PaperExecutor(this.cfg, (id) => ({ def: this.strategy(id), params: this.params(id) }));
     for (const def of STRATEGIES) mergeParams(def, configParams(this.cfg, def)); // fail fast on a bad engine.json
     for (const kind of ["constituents", "fundamentals", "results"] as DataFileKind[]) {
       const text = readFiles ? readDataFile(kind) : null;
@@ -105,26 +98,18 @@ export class Engine {
 
   params(id: string, extra?: Record<string, unknown>): Params {
     const def = this.strategy(id);
-    try {
-      return mergeParams(def, configParams(this.cfg, def), this.edits.get(id), extra);
-    } catch (e) {
-      throw new AppError(400, "BAD_PARAMS", (e as Error).message);
-    }
+    try { return mergeParams(def, configParams(this.cfg, def), this.edits.get(id), extra); }
+    catch (e) { throw new AppError(400, "BAD_PARAMS", (e as Error).message); }
   }
 
   setParams(id: string, values: Record<string, unknown>): Params {
     const merged = { ...(this.edits.get(id) ?? {}), ...values };
-    const def = this.strategy(id);
-    try { mergeParams(def, merged); } catch (e) { throw new AppError(400, "BAD_PARAMS", (e as Error).message); }
+    try { mergeParams(this.strategy(id), merged); } catch (e) { throw new AppError(400, "BAD_PARAMS", (e as Error).message); }
     this.edits.set(id, merged);
     return this.params(id);
   }
 
-  resetParams(id: string): Params {
-    this.edits.delete(id);
-    return this.params(id);
-  }
-
+  resetParams(id: string): Params { this.edits.delete(id); return this.params(id); }
   edited(id: string): boolean { return this.edits.has(id); }
 
   // ------------------------------------------------------------------ reference data
@@ -139,14 +124,11 @@ export class Engine {
     } else if (kind === "fundamentals") {
       const r = parseFundamentals(text);
       this.fundamentals = r.table.rows.length ? r.table : null;
-      st = {
-        kind, source, rows: r.table.rows.length, errors: r.errors,
-        note: r.table.pointInTime ? "Every row has a published date, so backtests can use it." : "Some rows have no published date: usable for today's picks, but backtests of Quality-Value are blocked (they would see the future).",
-      };
+      st = { kind, source, rows: r.table.rows.length, errors: r.errors, note: r.table.pointInTime ? "Every row has a published date: used for long-term scores, Quality-Value picks and backtests." : "Some rows have no published date: used for scores and today's picks, but Quality-Value backtests are blocked (they would see figures before they were public)." };
     } else {
       const r = parseResultsCalendar(text);
       this.results = r.count ? r.calendar : null;
-      st = { kind, source, rows: r.count, errors: r.errors, note: "Used for the results blackout (strategies 7 and 8) and post-earnings drift." };
+      st = { kind, source, rows: r.count, errors: r.errors, note: "Used for post-earnings drift and the pre-results blackout." };
     }
     this.refStatus.set(kind, st);
     return st;
@@ -154,73 +136,39 @@ export class Engine {
 
   referenceStatus(): ReferenceStatus[] { return [...this.refStatus.values()]; }
 
-  /** Today's lists for every universe, with dated rows from your file where you supplied them. */
   universe(): Universe {
     return buildUniverse({
-      nifty50: this.lists.membersOf("nifty50"),
-      nifty200: this.lists.membersOf("nifty200"),
-      nifty500: this.lists.membersOf("nifty500"),
+      nifty50: this.lists.membersOf("nifty50"), nifty200: this.lists.membersOf("nifty200"), nifty500: this.lists.membersOf("nifty500"),
       etfs: this.cfg.data.etfs,
     }, this.constituents);
   }
 
-  // ------------------------------------------------------------------ alert tabs
-
-  /**
-   * Strategy 7 and 8 entries and exits for one stock, as overrides for the EMA and MACD tabs.
-   * A stock outside the strategy's universe gets no events. If the universe list failed to download,
-   * every scanned stock is checked instead (noted in `warning`).
-   */
-  alertOverrides(symbol: string, candles: Candle[], indexCandles: Candle[]): { overrides: EventOverrides; reasons: Record<string, Map<number, string>>; warning: string | null } {
-    const overrides: EventOverrides = {};
-    const reasons: Record<string, Map<number, string>> = {};
-    let warning: string | null = indexCandles.length ? null : "NIFTY 50 candles could not be loaded, so the EMA and MACD tabs are empty.";
-    const run = (id: string, buy: "tab1" | "tab2", sell: "sell1" | "sell2") => {
-      const def = this.strategy(id);
-      const p = this.params(id);
-      const list = this.lists.membersOf(p.universe as "nifty50" | "nifty200" | "nifty500");
-      if (!list.length) warning = `The ${p.universe} list is not loaded, so every scanned stock was checked.`;
-      const inUniverse = list.length ? list.includes(symbol) : true;
-      const ev = singleStockEvents(this.cfg, def, p, symbol, candles, indexCandles, { inUniverse, results: this.results, sector: this.lists.sectorOf(symbol) });
-      overrides[buy] = ev.entry;
-      overrides[sell] = ev.exit;
-      reasons[buy] = ev.reasons;
-      reasons[sell] = ev.reasons;
-    };
-    run(TAB_STRATEGIES.ema, "tab1", "sell1");
-    run(TAB_STRATEGIES.macd, "tab2", "sell2");
-    return { overrides, reasons, warning };
-  }
-
-  universeIsPointInTime(id: UniverseId): boolean { return this.universe().isPointInTime(id); }
-
   // ------------------------------------------------------------------ data
 
-  /** Every symbol the strategies can trade: the three index lists, dated members from your file, and the ETFs. */
-  allSymbols(): string[] {
-    const s = new Set<string>([...this.lists.membersOf("nifty500"), ...this.lists.membersOf("nifty200"), ...this.lists.membersOf("nifty50"), ...this.cfg.data.etfs]);
-    for (const r of this.constituents) s.add(r.symbol);
+  /** Every symbol the strategies can trade: the NSE lists, dated members from your file, and the ETFs. */
+  allSymbols(groups: Group[] = ["large", "mid", "small"]): string[] {
+    const s = new Set<string>([...this.lists.symbolsFor(groups).map((x) => x.symbol), ...this.cfg.data.etfs]);
+    if (groups.length === 3) for (const r of this.constituents) s.add(r.symbol);
     return [...s];
   }
 
-  loadHistory(years = this.cfg.data.historyYears) {
-    const symbols = this.allSymbols();
-    if (symbols.length <= this.cfg.data.etfs.length) throw new AppError(409, "LISTS_NOT_LOADED", "The NSE index lists are not loaded yet. Download them in Settings first.");
-    try {
-      return this.history.start(symbols, years);
-    } catch (e) {
-      throw new AppError(409, "NOT_CONNECTED", (e as Error).message);
-    }
+  private requireLists(): void {
+    if (this.lists.symbolsFor(["large", "mid", "small"]).length === 0) throw new AppError(409, "LISTS_NOT_LOADED", "The NSE stock lists are not loaded yet. Download them in Settings.");
   }
 
-  /** The Dataset from the loaded history. */
+  loadHistory(years = this.cfg.data.historyYears) {
+    this.requireLists();
+    try { return this.history.start(this.allSymbols(), years); }
+    catch (e) { throw new AppError(409, "NOT_CONNECTED", (e as Error).message); }
+  }
+
   dataset(): Dataset {
     if (!this.history.index || this.history.index.length < 50 || this.history.size === 0) {
-      throw new AppError(409, "NO_HISTORY", "Load price history first (Strategies page → Load history). It needs a Kite login.");
+      throw new AppError(409, "NO_HISTORY", "No price history yet. Run a scan on the Signals page, or load history on the Backtest page (needs a Kite login).");
     }
     const warnings: string[] = [];
     const gaps = this.history.status(this.cfg.data.suspectGapPct).suspectGapCount;
-    if (gaps) warnings.push(`${gaps} one-day moves over ${this.cfg.data.suspectGapPct}% look like unadjusted splits or bonuses. Check them on the Strategies page.`);
+    if (gaps) warnings.push(`${gaps} one-day moves over ${this.cfg.data.suspectGapPct}% look like splits or bonuses Kite has not adjusted. Check them in Settings → Data.`);
     return buildDataset({
       bars: this.history.bars(), index: this.history.index, universe: this.universe(),
       sectors: this.lists.sectorMap(), etfs: this.cfg.data.etfs, fundamentals: this.fundamentals, results: this.results, warnings,
@@ -236,11 +184,48 @@ export class Engine {
       suspectGaps: h.suspectGaps.slice(0, 50).map((g) => ({ ...g, date: dayToIso(g.day) })),
       reference: this.referenceStatus(),
       universes: (["nifty50", "nifty200", "nifty500"] as const).map((id) => ({ id, members: this.lists.membersOf(id).length, pointInTime: this.universe().isPointInTime(id) })),
-      note: "Kept in memory: lost when the free Render server restarts or sleeps. Loading 10+ years for about 500 stocks takes several minutes.",
+      note: "Kept in memory: lost when the free Render server restarts or sleeps. A scan keeps about 1.6 years; backtests need more (load 11 years).",
     };
   }
 
-  // ------------------------------------------------------------------ jobs
+  // ------------------------------------------------------------------ daily scan
+
+  startScan(groups: Group[]): ScanJob {
+    if (this.scanJob?.status === "running") return this.scanJob;
+    this.requireLists();
+    if (!this.source?.connected) throw new AppError(409, "NOT_CONNECTED", "Log in to Kite first (Settings).");
+    const job: ScanJob = { id: `scan-${++this.jobSeq}`, status: "running", progress: "loading prices", groups, startedAt: new Date().toISOString(), finishedAt: null, error: null };
+    this.scanJob = job;
+    void (async () => {
+      try {
+        while (this.history.job?.status === "running") await new Promise((r) => setTimeout(r, 500));
+        const load = this.history.start(this.allSymbols(groups), this.cfg.scan.historyYears);
+        while (load.status === "running") {
+          job.progress = `loading prices ${load.done} / ${load.total}`;
+          await new Promise((r) => setTimeout(r, 500));
+        }
+        if (load.status === "failed") throw new Error(load.error ?? "Price download failed");
+        job.progress = "checking every strategy";
+        await tick();
+        const data = this.dataset();
+        const strategies = STRATEGIES.map((def) => ({ def, params: this.params(def.id) }));
+        const rows = this.lists.symbolsFor(groups).map((x) => x.symbol);
+        const res = runScan(this.cfg, data, strategies, rows);
+        this.scan = { ...res, finishedAt: new Date().toISOString(), groups };
+        job.status = "done";
+        if (load.failed.length) job.error = `${load.failed.length} stocks could not be loaded: ${load.failed.slice(0, 10).join(", ")}${load.failed.length > 10 ? "…" : ""}`;
+      } catch (e) {
+        job.status = "failed";
+        job.error = e instanceof Error ? e.message : String(e);
+      } finally {
+        job.finishedAt = new Date().toISOString();
+        job.progress = job.status;
+      }
+    })();
+    return job;
+  }
+
+  // ------------------------------------------------------------------ backtests
 
   private newJob<T>(kind: Job<T>["kind"], request: unknown): Job<T> {
     const job: Job<T> = { id: `${kind}-${++this.jobSeq}`, kind, status: "running", progress: "starting", startedAt: new Date().toISOString(), finishedAt: null, error: null, request, result: null };
@@ -255,29 +240,19 @@ export class Engine {
     return j;
   }
 
-  jobList() {
-    return [...this.jobs].reverse().map(({ result: _r, ...j }) => j);
-  }
+  jobList() { return [...this.jobs].reverse().map(({ result: _r, ...j }) => j); }
 
   private finish<T>(job: Job<T>, fn: () => Promise<T>): void {
     void (async () => {
-      try {
-        await tick();
-        job.result = await fn();
-        job.status = "done";
-      } catch (e) {
-        job.status = "failed";
-        job.error = e instanceof Error ? e.message : String(e);
-      } finally {
-        job.finishedAt = new Date().toISOString();
-        job.progress = job.status;
-      }
+      try { await tick(); job.result = await fn(); job.status = "done"; }
+      catch (e) { job.status = "failed"; job.error = e instanceof Error ? e.message : String(e); }
+      finally { job.finishedAt = new Date().toISOString(); job.progress = job.status; }
     })();
   }
 
   startBacktest(req: BacktestRequest): Job<BacktestResult> {
     if (!req.strategies.length) throw new AppError(400, "NO_STRATEGY", "Choose at least one strategy");
-    const data = this.dataset(); // fails fast when history is missing
+    const data = this.dataset();
     const instances = req.strategies.map((id) => ({ def: this.strategy(id), params: this.params(id, req.params?.[id]) }));
     const warnings = [...data.warnings];
     for (const i of instances) {
@@ -285,79 +260,133 @@ export class Engine {
       if (r.blocked) throw new AppError(409, "DATA_MISSING", `${i.def.name}: ${r.blocked}`);
       warnings.push(...r.warnings.map((w) => `${i.def.name}: ${w}`));
     }
-    if (instances.filter((i) => i.def.kind === "portfolio").length > 1) throw new AppError(400, "TWO_PORTFOLIOS", "Run portfolio strategies one at a time (they each manage the whole book).");
+    if (instances.filter((i) => i.def.kind === "portfolio").length > 1) throw new AppError(400, "TWO_PORTFOLIOS", "Run portfolio strategies one at a time (each manages the whole account).");
     const job = this.newJob<BacktestResult>("backtest", req);
     const capital = req.capital ?? this.cfg.capital;
     this.finish(job, async () => {
       const { fromD, toD } = rangeFor(data, req.years ?? this.cfg.backtest.years, req.from ? isoDay(req.from) : undefined, req.to ? isoDay(req.to) : undefined);
-      if (toD - fromD < 60) throw new Error("The chosen period is too short after the warm-up (about 280 trading days are needed before the first trade).");
+      if (toD - fromD < 60) throw new Error("The period is too short after the warm-up: load more history (about 280 trading days are needed before the first trade).");
       job.progress = "running the backtest";
       const cache = new Map<string, unknown>();
       const run = runRange(this.cfg, data, instances, fromD, toD, capital, { journalLimit: 300 });
       const single = instances.length === 1 ? instances[0] : null;
-      if (single) this.paper.recordBacktest(single.def.id, single.params, run.metrics.maxDrawdownPct, run.metrics.years);
       await tick();
       let split: SplitResult | null = null, wf: WalkForward | null = null, sens: ScenarioRow[] | null = null;
       if (req.analyses?.split !== false) { job.progress = "in-sample / out-of-sample"; split = await inOutSample(this.cfg, data, instances, fromD, toD, capital, this.cfg.backtest.oosFraction); }
-      if (single && req.analyses?.sensitivity) {
-        job.progress = "sensitivity report";
-        sens = await sensitivity(this.cfg, data, single.def, (x) => this.params(single.def.id, { ...(req.params?.[single.def.id] ?? {}), ...x }), fromD, toD, capital, cache);
-      }
+      const merge = (x: Record<string, unknown>) => this.params(single!.def.id, { ...(req.params?.[single!.def.id] ?? {}), ...x });
+      if (single && req.analyses?.sensitivity) { job.progress = "sensitivity report"; sens = await sensitivity(this.cfg, data, single.def, merge, fromD, toD, capital, cache); }
       if (single && req.analyses?.walkForward) {
         job.progress = "walk-forward";
         const w = this.cfg.backtest.walkForward;
-        wf = await walkForward(this.cfg, data, single.def, (x) => this.params(single.def.id, { ...(req.params?.[single.def.id] ?? {}), ...x }), fromD, toD, capital, w.trainYears, w.testYears, cache);
+        wf = await walkForward(this.cfg, data, single.def, merge, fromD, toD, capital, w.trainYears, w.testYears, cache);
       }
       return { strategies: instances.map((i) => ({ id: i.def.id, name: i.def.name, params: i.params })), warnings: [...new Set(warnings)], run, split, walkForward: wf, sensitivity: sens };
     });
     return job;
   }
 
-  /** Every strategy on its own, same period, after costs. Blocked strategies are listed with the reason. */
-  startCompare(years?: number): Job<{ rows: CompareRow[]; from: string; to: string; warnings: string[] }> {
+  /** Every strategy on its own, same period and capital, after costs; then the ranking. */
+  startCompare(years?: number): Job<CompareResult> {
     const data = this.dataset();
-    const job = this.newJob<{ rows: CompareRow[]; from: string; to: string; warnings: string[] }>("compare", { years });
+    const job = this.newJob<CompareResult>("compare", { years });
     this.finish(job, async () => {
       const { fromD, toD } = rangeFor(data, years ?? this.cfg.backtest.years);
       const rows: CompareRow[] = [];
       for (const def of STRATEGIES) {
-        job.progress = `running ${def.name}`;
+        job.progress = `testing ${def.name}`;
         const params = this.params(def.id);
         const r = readiness(def, params, data);
-        if (r.blocked) { rows.push({ id: def.id, name: def.name, blocked: r.blocked, warnings: r.warnings, metrics: null, outOfSample: null }); continue; }
+        if (r.blocked) { rows.push({ id: def.id, name: def.name, kind: def.kind, blocked: r.blocked, warnings: r.warnings, metrics: null, outOfSample: null }); continue; }
         const run = runRange(this.cfg, data, [{ def, params }], fromD, toD, this.cfg.capital, { journalLimit: 0 });
-        this.paper.recordBacktest(def.id, params, run.metrics.maxDrawdownPct, run.metrics.years);
         await tick();
         const split = await inOutSample(this.cfg, data, [{ def, params }], fromD, toD, this.cfg.capital, this.cfg.backtest.oosFraction);
-        rows.push({ id: def.id, name: def.name, blocked: null, warnings: r.warnings, metrics: run.metrics, outOfSample: split.outOfSample });
+        rows.push({ id: def.id, name: def.name, kind: def.kind, blocked: null, warnings: r.warnings, metrics: run.metrics, outOfSample: split.outOfSample });
         await tick();
       }
-      return { rows, from: dayToIso(data.days[fromD]), to: dayToIso(data.days[toD]), warnings: data.warnings };
+      const result: CompareResult = {
+        rows: rankStrategies(rows, this.cfg.ranking), from: dayToIso(data.days[fromD]), to: dayToIso(data.days[toD]),
+        years: Math.round(((data.days[toD] - data.days[fromD]) / 365.25) * 10) / 10, warnings: data.warnings, finishedAt: new Date().toISOString(),
+      };
+      this.compare = result;
+      return result;
     });
     return job;
   }
 
-  // ------------------------------------------------------------------ paper
+  // ------------------------------------------------------------------ charts and stock reports
 
-  /** Tops up history for the paper books, then processes every day since the last run. */
-  startPaperRun(): Job<{ reports: BookRunReport[]; dataDay: string | null }> {
-    if (this.paperJob?.status === "running") return this.paperJob;
-    if (!this.history.index && this.allSymbols().length <= this.cfg.data.etfs.length) throw new AppError(409, "LISTS_NOT_LOADED", "The NSE index lists are not loaded yet.");
-    const job = this.newJob<{ reports: BookRunReport[]; dataDay: string | null }>("paper", {});
-    this.paperJob = job;
-    this.finish(job, async () => {
-      job.progress = "loading the latest prices";
-      // 1.6 years covers every strategy's indicators; history already loaded is only topped up.
-      const load = await this.history.load(this.allSymbols(), 1.6);
-      if (load.status === "failed") throw new Error(load.error ?? "Price download failed");
-      job.progress = "processing the paper books";
-      const data = this.dataset();
-      const reports = this.paper.run(data, new Date().toISOString());
-      return { reports, dataDay: dayToIso(data.days[data.days.length - 1]) };
-    });
-    return job;
+  /** Daily bars for a symbol: from the store, or fetched from Kite (about 1.6 years) and kept. */
+  async barsFor(symbol: string): Promise<Bars> {
+    const have = this.history.bars().get(symbol);
+    const fresh = have && have.length > 250 && istDay(Date.now()) - have.day[have.length - 1] <= 4;
+    if (!fresh) {
+      if (!this.source?.connected) {
+        if (have) return have;
+        throw new AppError(409, "NOT_CONNECTED", "Log in to Kite to load this chart.");
+      }
+      const days = Math.ceil(this.cfg.scan.historyYears * 365.25);
+      this.history.put(symbol, barsFromCandles(symbol, await this.source.fetchDaily(symbol, days)));
+      if (!this.history.index || this.history.index.length < 250) this.history.setIndex(barsFromCandles(this.cfg.data.indexName, await this.source.fetchIndexDaily(this.cfg.data.indexName, days)));
+    }
+    const b = this.history.bars().get(symbol);
+    if (!b || b.length === 0) throw new AppError(404, "NO_DATA", `No daily data for ${symbol}`);
+    return b;
+  }
+
+  async chart(symbol: string) {
+    const b = await this.barsFor(symbol);
+    const n = b.length, from = Math.max(0, n - 300);
+    const slice = <T extends ArrayLike<number>>(a: T) => Array.from(a).slice(from).map((v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null));
+    const m = macd(b.c), r = rsi(b.c, 14), st = supertrend(b.h, b.l, b.c, 10, 3);
+    // Markers: from the last scan when it covered this stock (they match the alerts exactly); otherwise this stock alone.
+    let markers: { time: number; day: string; strategyId: string; action: "BUY" | "SELL"; reason: string }[] = [];
+    let markerSource: "scan" | "this stock" = "this stock";
+    const scanned = this.scan?.markers.get(symbol);
+    if (scanned) {
+      markerSource = "scan";
+      markers = scanned.map((x) => ({ time: dayMs(x.day), day: dayToIso(x.day), strategyId: x.strategyId, action: x.action, reason: x.reason }));
+    } else if (this.history.index) {
+      const candles = barsToCandles(b), idx = barsToCandles(this.history.index);
+      for (const def of STRATEGIES) {
+        if (def.kind !== "swing" || def.id === "trend-template") continue; // trend template ranks against the whole list
+        const params = this.params(def.id);
+        const list = this.lists.membersOf((params.universe as "nifty50" | "nifty200" | "nifty500") ?? "nifty500");
+        const ev = singleStockEvents(this.cfg, def, params, symbol, candles, idx, { inUniverse: !list.length || list.includes(symbol), results: this.results, sector: this.lists.sectorOf(symbol) });
+        ev.entry.forEach((x, k) => { if (x) markers.push({ time: candles[k].time, day: dayToIso(b.day[k]), strategyId: def.id, action: "BUY", reason: ev.reasons.get(k) ?? "" }); });
+        ev.exit.forEach((x, k) => { if (x) markers.push({ time: candles[k].time, day: dayToIso(b.day[k]), strategyId: def.id, action: "SELL", reason: ev.reasons.get(k) ?? "" }); });
+      }
+    }
+    const firstDay = b.day[from];
+    return {
+      symbol, group: this.lists.groupOf(symbol), sector: this.lists.sectorOf(symbol),
+      candles: barsToCandles(b).slice(from),
+      ema9: slice(ema(b.c, 9)), ema21: slice(ema(b.c, 21)), ema50: slice(ema(b.c, 50)), ema200: slice(ema(b.c, 200)),
+      macd: slice(m.line), macdSignal: slice(m.signal), macdHist: slice(m.hist), rsi14: slice(r), rsiSma14: slice(sma(r, 14)),
+      supertrend: slice(st.line), supertrendDir: slice(st.dir),
+      donchianUpper: slice(rollingMax(b.h, 20, false)), donchianLower: slice(rollingMin(b.l, 20, false)),
+      markers: markers.filter((x) => isoDay(x.day) >= firstDay).sort((a, c) => a.time - c.time), markerSource,
+      names: Object.fromEntries(STRATEGIES.map((s) => [s.id, s.name])),
+    };
+  }
+
+  /** One stock's report: technicals, weekly trend, fundamentals and what each strategy says now. */
+  async stock(symbol: string) {
+    const b = await this.barsFor(symbol);
+    const close = b.c[b.length - 1];
+    const dx = adx(b.h, b.l, b.c, 14);
+    return {
+      symbol, group: this.lists.groupOf(symbol), sector: this.lists.sectorOf(symbol), date: dayToIso(b.day[b.length - 1]),
+      technical: technicalSnapshot(b), longTerm: longTermMetrics(b), fundamentals: fundamentalsFor(this.fundamentals, symbol, close),
+      adx: Number.isFinite(dx.adx[b.length - 1]) ? Math.round(dx.adx[b.length - 1] * 10) / 10 : null,
+      signals: (this.scan?.signals ?? []).filter((s) => s.symbol === symbol),
+      holdings: (this.scan?.holdings ?? []).filter((h) => h.symbol === symbol),
+      inPicks: (this.scan?.portfolios ?? []).filter((p) => p.picks.some((x) => x.symbol === symbol)).map((p) => p.name),
+      scannedAt: this.scan?.finishedAt ?? null,
+    };
   }
 }
+
+const dayMs = (day: number) => day * 86_400_000 - 19_800_000;
 
 const isoDay = (iso: string) => {
   const ms = Date.parse(`${iso}T00:00:00Z`);
@@ -366,7 +395,9 @@ const isoDay = (iso: string) => {
 };
 
 function missingNote(kind: DataFileKind): string {
-  if (kind === "constituents") return "Not supplied: backtests use today's index lists for every year (survivorship bias: results look better than they were).";
-  if (kind === "fundamentals") return "Not supplied: Quality-Value cannot run.";
-  return "Not supplied: no results blackout for strategies 7 and 8, and post-earnings drift cannot run.";
+  if (kind === "constituents") return "Not supplied: backtests use today's index lists for every year (survivorship bias: past results look better than they were).";
+  if (kind === "fundamentals") return "Not supplied: no fundamentals scores, and Quality-Value cannot run.";
+  return "Not supplied: no pre-results blackout, and post-earnings drift cannot run.";
 }
+
+export type { UniverseId };

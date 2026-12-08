@@ -2,7 +2,7 @@
 
 Kite does not provide index history, fundamentals or results dates, so the strategy engine reads them
 from CSV files here. Copy a template, drop `.template` from its name, fill it in, then commit and push.
-Files here are read when the backend starts. You can also upload a file on the Strategies page to try
+Files here are read when the backend starts. You can also upload a file on the Settings page (Your data files) to try
 it; an upload lasts until the server restarts.
 
 The `EXAMPLE` rows in the templates are made-up placeholders, not real company figures.

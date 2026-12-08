@@ -1,13 +1,13 @@
 /**
- * A book: one pot of capital shared by one or more strategies. The daily step is the same in
- * backtests and paper trading, so a backtest is just the step run over history.
+ * A book: one pot of capital shared by one or more strategies. The daily step is the same for
+ * backtests and for today's signals, so the alerts come from exactly the code that is backtested.
  *
  * Timing (no look-ahead):
  *  1. Open of day d: orders made at the close of an earlier day fill at d's open (plus slippage).
  *     Sells go first, then portfolio rebalances, then swing entries.
  *  2. During day d: stops are checked before targets (the cautious order when both are touched).
  *     A gap through a stop fills at the open.
- *  3. Close of day d: equity is marked, time exits are queued, the kill switch is checked, and
+ *  3. Close of day d: equity is marked, time exits are queued, trailing stops are raised, and
  *     strategies generate signals using data up to d. Those fill at the next open.
  *
  * A book may hold several swing strategies (they share cash, position and sector limits) but at
@@ -16,7 +16,7 @@
 import type { EngineConfig } from "./config.js";
 import { fillCosts, slipped } from "./costs.js";
 import { sma } from "./indicators.js";
-import { adjustWeights, killSwitchTripped, regimeMultiplier, stopFor, swingQty } from "./risk.js";
+import { adjustWeights, regimeMultiplier, stopFor, swingQty } from "./risk.js";
 import { barToday, type Params, type StrategyCtx, type StrategyDef } from "./strategy.js";
 import { dayIndexOnOrAfter } from "./data/dataset.js";
 import type { Dataset, EquityPoint, JournalEntry, PendingOrder, Position, Signal, Trade } from "./types.js";
@@ -31,8 +31,6 @@ export interface BookState {
   equity: EquityPoint[];
   journal: JournalEntry[];
   lastDay: number | null; // last day processed
-  paused: string[];
-  strategyPnl: Record<string, { peak: number; ddPct: number }>;
   totals: { costs: number; slippage: number; traded: number };
   nextId: number;
 }
@@ -44,17 +42,15 @@ export interface BookOptions {
   recordSignals?: boolean;
   /** Prepared indicators by strategy id, to reuse across many runs on the same data (sensitivity, walk-forward). */
   preps?: Map<string, unknown>;
-  /** Paper only: each strategy's backtest max drawdown %, for the kill switch. */
-  backtestMaxDd?: Record<string, number | null>;
   holidays?: string[];
 }
 
-export interface SignalRecord { d: number; day: number; strategyId: string; symbol: string; action: "BUY" | "SELL"; reason: string; tag: string | null }
+export interface SignalRecord { d: number; day: number; strategyId: string; symbol: string; action: "BUY" | "SELL" | "STOP"; reason: string; tag: string | null; signal: Signal }
 
 export function newBookState(id: string, capital: number): BookState {
   return {
     id, capital, cash: capital, positions: [], pending: [], trades: [], equity: [], journal: [],
-    lastDay: null, paused: [], strategyPnl: {}, totals: { costs: 0, slippage: 0, traded: 0 }, nextId: 1,
+    lastDay: null, totals: { costs: 0, slippage: 0, traded: 0 }, nextId: 1,
   };
 }
 
@@ -223,7 +219,6 @@ export class Book {
     for (const o of due.filter((x) => x.signal.action === "BUY" && x.signal.targetWeight == null)) {
       const sym = o.signal.symbol;
       const skip = (why: string) => this.log(day, "SKIP", `Entry skipped: ${why}`, o.strategyId, sym);
-      if (this.state.paused.includes(o.strategyId)) { skip("strategy paused by the kill switch"); continue; }
       if (this.state.positions.some((p) => p.symbol === sym)) { skip("already held in this book"); continue; }
       if (swingCount >= this.cfg.risk.maxSwingPositions) { skip(`max ${this.cfg.risk.maxSwingPositions} open positions`); continue; }
       if (barToday(this.data, sym, d) < 0) { skip("no trading on the fill day"); continue; }
@@ -242,7 +237,7 @@ export class Book {
       const t = o.signal.target;
       const pos = this.buy(d, o.strategyId, sym, size.qty, open, {
         stop, initialStop: stop, riskPerShare: risk,
-        target: t ? { price: fillEst + t.r * risk, fraction: t.fraction, breakeven: t.breakeven, done: false } : null,
+        target: t ? { price: fillEst + t.r * risk, fraction: t.fraction, breakeven: t.breakeven, done: false, secondPrice: t.secondR != null ? fillEst + t.secondR * risk : null } : null,
         maxHoldDays: o.signal.maxHoldDays ?? null, tag: o.signal.tag ?? null,
       }, o.signal.reason);
       if (!pos) { skip("not enough cash"); continue; }
@@ -279,7 +274,6 @@ export class Book {
       this.log(day, "EXIT", `Rebalance: sold ${-x.delta} at ${x.px.toFixed(2)}`, strategyId, x.sym);
     }
     for (const x of plan.filter((p) => p.delta > 0)) {
-      if (this.state.paused.includes(strategyId)) { this.log(day, "SKIP", "Rebalance buy skipped: strategy paused", strategyId, x.sym); continue; }
       const affordable = Math.floor(this.state.cash / (x.px * (1 + EST_COST_PCT / 100) * (1 + this.cfg.costs.slippageBps / 10_000)));
       const qty = Math.min(x.delta, affordable);
       if (qty <= 0) continue;
@@ -314,6 +308,12 @@ export class Book {
         }
         if (t.breakeven && pos.qty > 0) pos.stop = Math.max(pos.stop ?? -Infinity, pos.entryPrice); // applies from the next day
       }
+      if (t && t.done && t.secondPrice != null && pos.qty > 0 && b.h[i] >= t.secondPrice) {
+        const px = b.o[i] > t.secondPrice ? b.o[i] : t.secondPrice;
+        const qty = pos.qty;
+        this.sell(d, pos, qty, px, "second target");
+        this.log(day, "TARGET", `Second target reached: sold ${qty} at ${px.toFixed(2)}`, pos.strategyId, pos.symbol);
+      }
     }
   }
 
@@ -333,7 +333,6 @@ export class Book {
     const equity = this.equity(d, "c");
     const invested = equity - this.state.cash;
     this.state.equity.push({ day, equity: r2(equity), invested: r2(invested) });
-    this.checkKillSwitch(d);
 
     const bookSymbols = new Set<string>([...this.state.positions.map((p) => p.symbol), ...this.state.pending.filter((o) => o.signal.action === "BUY").map((o) => o.signal.symbol)]);
     for (const inst of this.strategies) {
@@ -377,13 +376,17 @@ export class Book {
 
   private queueSwing(d: number, inst: StrategyInstance, sigs: Signal[], regime: number, bookSymbols: Set<string>): void {
     const day = this.data.days[d];
-    const paused = this.state.paused.includes(inst.def.id);
     for (const s of sigs) {
+      if (s.action === "STOP") {
+        const pos = this.state.positions.find((p) => p.strategyId === inst.def.id && p.symbol === s.symbol);
+        if (pos && s.stopLevel != null && Number.isFinite(s.stopLevel) && (pos.stop == null || s.stopLevel > pos.stop)) pos.stop = s.stopLevel;
+        continue;
+      }
       if (s.action === "SELL") {
         const dup = this.state.pending.some((o) => o.strategyId === inst.def.id && o.signal.action === "SELL" && o.signal.symbol === s.symbol);
         if (dup) continue;
       } else {
-        if (bookSymbols.has(s.symbol) || paused) continue;
+        if (bookSymbols.has(s.symbol)) continue;
         bookSymbols.add(s.symbol);
       }
       this.state.pending.push({ strategyId: inst.def.id, signalD: d, signalDay: day, regime, signal: s });
@@ -393,26 +396,6 @@ export class Book {
   }
 
   private record(d: number, strategyId: string, s: Signal): void {
-    if (this.opts.recordSignals) this.signals.push({ d, day: this.data.days[d], strategyId, symbol: s.symbol, action: s.action, reason: s.reason, tag: s.tag ?? null });
-  }
-
-  private checkKillSwitch(d: number): void {
-    const ref = this.opts.backtestMaxDd;
-    if (!ref) return;
-    for (const inst of this.strategies) {
-      const id = inst.def.id;
-      const realized = this.state.trades.filter((t) => t.strategyId === id).reduce((a, t) => a + t.netPnl, 0);
-      let open = 0;
-      for (const p of this.state.positions) if (p.strategyId === id) open += p.qty * (this.price(p.symbol, d, "c") - p.entryPrice) - p.costsPaid;
-      const pnl = realized + open;
-      const rec = this.state.strategyPnl[id] ?? { peak: 0, ddPct: 0 };
-      rec.peak = Math.max(rec.peak, pnl);
-      rec.ddPct = r2(((rec.peak - pnl) / (this.state.capital + rec.peak)) * 100);
-      this.state.strategyPnl[id] = rec;
-      if (!this.state.paused.includes(id) && killSwitchTripped(this.cfg.risk, rec.ddPct, ref[id] ?? null)) {
-        this.state.paused.push(id);
-        this.log(this.data.days[d], "PAUSE", `Kill switch: drawdown ${rec.ddPct}% is over ${this.cfg.risk.killSwitchMultiple} × the backtest's ${ref[id]}%. New entries paused.`, id);
-      }
-    }
+    if (this.opts.recordSignals && s.action !== "STOP") this.signals.push({ d, day: this.data.days[d], strategyId, symbol: s.symbol, action: s.action, reason: s.reason, tag: s.tag ?? null, signal: s });
   }
 }

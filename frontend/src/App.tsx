@@ -1,25 +1,25 @@
 import { Navigate, Route, Routes } from "react-router-dom";
-import { Layout } from "./components/Layout";
-import { Alerts } from "./pages/Alerts";
+import { Shell } from "./components/Shell";
+import { Signals } from "./pages/Signals";
 import { Charts } from "./pages/Charts";
-import { Analysis } from "./pages/Analysis";
+import { Backtest } from "./pages/Backtest";
+import { Stocks } from "./pages/Stocks";
 import { Settings } from "./pages/Settings";
-import { About } from "./pages/About";
-import { Strategies } from "./pages/Strategies";
-import { Paper } from "./pages/Paper";
 
 export default function App() {
   return (
     <Routes>
-      <Route element={<Layout />}>
-        <Route index element={<Navigate to="/alerts" replace />} />
-        <Route path="alerts" element={<Alerts />} />
+      <Route element={<Shell />}>
+        <Route index element={<Navigate to="/signals" replace />} />
+        <Route path="signals" element={<Signals />} />
         <Route path="charts" element={<Charts />} />
-        <Route path="analysis" element={<Analysis />} />
-        <Route path="strategies" element={<Strategies />} />
-        <Route path="paper" element={<Paper />} />
+        <Route path="backtest" element={<Backtest />} />
+        <Route path="stocks" element={<Stocks />} />
         <Route path="settings" element={<Settings />} />
-        <Route path="about" element={<About />} />
+        {/* old addresses */}
+        <Route path="alerts" element={<Navigate to="/signals" replace />} />
+        <Route path="strategies" element={<Navigate to="/backtest" replace />} />
+        <Route path="analysis" element={<Navigate to="/stocks" replace />} />
         <Route path="*" element={<p className="py-20 text-center text-muted">Page not found.</p>} />
       </Route>
     </Routes>
