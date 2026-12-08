@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 import { emaTrendCross, EMA_TREND_DEFAULTS } from "../src/engine/strategies/ema-trend-cross.js";
 import { macdTrendPullback, MACD_PULLBACK_DEFAULTS, pullbackLow } from "../src/engine/strategies/macd-trend-pullback.js";
 import { resultsCalendar } from "../src/engine/data/reference.js";
-import { adx, avgPrior, ema } from "../src/engine/indicators.js";
+import { avgPrior, ema, macd } from "../src/engine/indicators.js";
 import { singleStockEvents } from "../src/engine/single-stock.js";
 import { barsToCandles } from "../src/engine/data/bars.js";
-import { eventsFor, computeFrame } from "../src/signals/evaluate.js";
 import type { StrategyCtx, SwingEnv, Params } from "../src/engine/strategy.js";
 import type { Bars, Dataset } from "../src/engine/types.js";
 import { bars, barsFromCloses, dataset, DAY0, flatIndex, testConfig } from "./engine-helpers.js";
@@ -205,22 +204,11 @@ describe("strategies 7 and 8 end to end", () => {
     const ev = singleStockEvents(testConfig(), macdTrendPullback as never, p, "TREND", barsToCandles(b), barsToCandles(flatIndex(b.length)), { inUniverse: true });
     const buys = ev.entry.map((x, i) => (x ? i : -1)).filter((i) => i >= 0);
     expect(buys.length).toBeGreaterThan(0);
-    const f = computeFrame(barsToCandles(b));
+    const m = macd(b.c);
     for (const i of buys) {
-      expect(f.macdLine[i]!).toBeGreaterThan(0);
-      expect(f.macdSignal[i]!).toBeGreaterThan(0);
+      expect(m.line[i]).toBeGreaterThan(0);
+      expect(m.signal[i]).toBeGreaterThan(0);
     }
   });
 
-  it("the alert tabs use the strategy events when given, and the simple crosses otherwise", () => {
-    const b = trendingStock();
-    const f = computeFrame(barsToCandles(b));
-    const plain = eventsFor(f);
-    const flags = new Array(b.length).fill(false);
-    flags[300] = true;
-    const over = eventsFor(f, { tab1: flags, sell1: new Array(b.length).fill(false) });
-    expect(over.tab1.filter(Boolean).length).toBe(1);
-    expect(over.tab4).toEqual(plain.tab4); // STRONG keeps the simple crosses
-    expect(adx(b.h, b.l, b.c, 14).adx.length).toBe(b.length);
-  });
 });

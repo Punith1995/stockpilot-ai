@@ -3,7 +3,7 @@
  * Loads from Kite through a rate-limited client (about 3 requests a second), retries failed
  * requests, and tops up incrementally: a stock already loaded only fetches the days it is missing.
  * The store is lost when the free Render server restarts or sleeps; loading again is incremental only
- * while the server stays up.
+ * while the server stays up. The daily scan and the backtests share this store.
  */
 import type { Candle } from "../../domain/candles.js";
 import { logger } from "../../utils/logger.js";
@@ -60,6 +60,10 @@ export class HistoryStore {
   get size(): number { return this.stocks.size; }
   bars(): Map<string, Bars> { return this.stocks; }
   has(symbol: string): boolean { return this.stocks.has(symbol); }
+
+  /** Adds or refreshes one symbol outside a load job (e.g. a chart for a stock not in the lists). */
+  put(symbol: string, b: Bars): void { this.stocks.set(symbol, this.trim(mergeBars(this.stocks.get(symbol), b))); }
+  setIndex(b: Bars): void { this.index = this.trim(mergeBars(this.index ?? undefined, b)); }
 
   /** Starts a background load. Returns at once; poll `job`. */
   start(symbols: string[], years: number): LoadJob {

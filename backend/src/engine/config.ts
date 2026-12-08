@@ -30,15 +30,8 @@ const risk = z.object({
     maPeriod: z.number().int().positive().default(200),
     exposureMultiplier: z.number().min(0).max(1).default(0.5),
   }).default({}),
-  killSwitchMultiple: z.number().positive().default(1.5),
 });
 
-const book = z.object({
-  id: z.string().regex(/^[a-z0-9-]{1,40}$/),
-  name: z.string().max(80),
-  strategies: z.array(z.string()).min(1),
-  capital: z.number().positive(),
-});
 
 export const engineConfigSchema = z.object({
   capital: z.number().positive().default(1_000_000),
@@ -57,8 +50,17 @@ export const engineConfigSchema = z.object({
     etfs: z.array(z.string()).default(["NIFTYBEES", "GOLDBEES", "BANKBEES", "JUNIORBEES"]),
     holidays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).default([]),
   }).default({}),
+  scan: z.object({
+    lookback: z.number().int().min(1).max(10).default(2), // a signal counts as new for this many daily candles
+    historyYears: z.number().min(1.2).max(5).default(1.6), // daily history kept for the scan (indicators need about 300 bars)
+    holdWindowDays: z.number().int().min(60).max(600).default(260), // days replayed to know which trades are still open
+  }).default({}),
+  ranking: z.object({
+    minPositions: z.number().int().min(1).default(20), // fewer closed trades than this is too little evidence to rank
+    minYears: z.number().min(1).default(3),
+    topCount: z.number().int().min(1).max(12).default(3),
+  }).default({}),
   strategies: z.record(z.record(z.unknown())).default({}),
-  paper: z.object({ books: z.array(book).default([]) }).default({}),
 });
 
 export type EngineConfig = z.infer<typeof engineConfigSchema>;

@@ -41,9 +41,3 @@ export async function apiText<T>(path: string, text: string, adminToken: string)
   if (!res.ok) throw new ApiError(res.status, json.error?.code ?? "HTTP_" + res.status, json.error?.message ?? `Request failed (${res.status})`);
   return json as T;
 }
-
-export const wsUrl = (): string => {
-  if (BASE) return BASE.replace(/^http/, "ws") + "/ws";
-  const proto = window.location.protocol === "https:" ? "wss" : "ws";
-  return `${proto}://${window.location.host}/ws`;
-};

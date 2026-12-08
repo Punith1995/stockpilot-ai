@@ -2,6 +2,11 @@
  * Zerodha Kite Connect session handling. READ-ONLY use: login, session exchange, status, logout.
  * No order placement exists in this codebase.
  *
+ * Session backup: Render's free server forgets everything when it sleeps. After a login the app keeps an
+ * encrypted copy of the day's session in your browser and sends it back after a restart. Only this
+ * server can decrypt it (ENCRYPTION_KEY), restoring it needs the admin token, and it is refused after
+ * the session's daily expiry.
+ *
  * UNVERIFIED: the endpoint URLs and checksum rule below follow Kite Connect's public docs as
  * understood when this was written. The sandbox could not reach kite.trade docs, so they have
  * NOT been checked against the live service. Confirm them before relying on login.
@@ -53,6 +58,24 @@ export class KiteService {
     return this.encryptedToken ? decryptSecret(this.encryptedToken) : null;
   }
 
+  /** An encrypted copy of the current session for the browser to keep, or null when not logged in. */
+  backup(): { blob: string; expiresAt: string } | null {
+    if (!this.encryptedToken || !this.tokenSetAt) return null;
+    const expiresAt = approxKiteExpiry(this.tokenSetAt);
+    return { blob: encryptSecret(JSON.stringify({ t: decryptSecret(this.encryptedToken), at: this.tokenSetAt, key: this.env.KITE_API_KEY ?? "" })), expiresAt };
+  }
+
+  /** Restores a session from a backup made by this server. Returns false when it is invalid or expired. */
+  restore(blob: string, now = Date.now()): boolean {
+    let data: { t?: unknown; at?: unknown; key?: unknown };
+    try { data = JSON.parse(decryptSecret(blob)); } catch { return false; }
+    if (typeof data.t !== "string" || typeof data.at !== "number" || data.key !== (this.env.KITE_API_KEY ?? "")) return false;
+    if (now >= Date.parse(approxKiteExpiry(data.at))) return false;
+    this.encryptedToken = encryptSecret(data.t);
+    this.tokenSetAt = data.at;
+    return true;
+  }
+
   /** Call when Kite answers 403 for a data request: the session is no longer valid. */
   markExpired(): void { this.encryptedToken = null; this.tokenSetAt = null; }
 
@@ -66,7 +89,7 @@ export class KiteService {
       apiKeyMasked: key ? `••••${key.slice(-4)}` : null,
       tokenSetAt: this.tokenSetAt ? new Date(this.tokenSetAt).toISOString() : null,
       tokenExpiresAt: this.tokenSetAt ? approxKiteExpiry(this.tokenSetAt) : null,
-      note: "Kite access tokens are session-bound and are not stored on disk. Restarting the server clears them.",
+      note: "The Kite session is kept in server memory and, encrypted, in your browser so it survives a server restart. It ends every morning; log in again each trading day.",
     };
   }
 }

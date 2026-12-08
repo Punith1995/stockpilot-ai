@@ -207,3 +207,27 @@ export const crossedAbove = (a: Col, b: Col, i: number): boolean =>
   i >= 1 && a[i - 1] <= b[i - 1] && a[i] > b[i];
 export const crossedBelow = (a: Col, b: Col, i: number): boolean =>
   i >= 1 && a[i - 1] >= b[i - 1] && a[i] < b[i];
+
+/**
+ * Supertrend (ATR `n`, band multiplier `mult`). dir: 1 bullish, −1 bearish, NaN during warm-up.
+ * line: the trailing band (lower band when bullish, upper band when bearish).
+ */
+export function supertrend(h: Col, l: Col, c: Col, n = 10, mult = 3): { dir: Float64Array; line: Float64Array } {
+  const a = atr(h, l, c, n);
+  const len = c.length;
+  const dir = nanArray(len), line = nanArray(len);
+  let up = NaN, lo = NaN, prevClose = NaN, d = 1;
+  for (let i = 0; i < len; i++) {
+    if (!Number.isFinite(a[i])) continue;
+    const mid = (h[i] + l[i]) / 2;
+    const u = mid + mult * a[i], lw = mid - mult * a[i];
+    up = Number.isNaN(up) || u < up || prevClose > up ? u : up;
+    lo = Number.isNaN(lo) || lw > lo || prevClose < lo ? lw : lo;
+    if (d === -1 && c[i] > up) d = 1;
+    else if (d === 1 && c[i] < lo) d = -1;
+    dir[i] = d;
+    line[i] = d === 1 ? lo : up;
+    prevClose = c[i];
+  }
+  return { dir, line };
+}
