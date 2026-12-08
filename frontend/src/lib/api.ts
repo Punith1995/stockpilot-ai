@@ -26,6 +26,22 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
   return json as T;
 }
 
+/** Full URL of an API path, for download links. */
+export const apiUrl = (path: string): string => `${BASE}/api/v1${path}`;
+
+/** Sends a text file (e.g. a CSV) as the request body. */
+export async function apiText<T>(path: string, text: string, adminToken: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(apiUrl(path), { method: "POST", headers: { "Content-Type": "text/csv", "X-Admin-Token": adminToken }, body: text });
+  } catch {
+    throw new ApiError(0, "NETWORK", "Cannot reach the backend. It may be asleep (free plan) or offline.");
+  }
+  const json = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } } & T;
+  if (!res.ok) throw new ApiError(res.status, json.error?.code ?? "HTTP_" + res.status, json.error?.message ?? `Request failed (${res.status})`);
+  return json as T;
+}
+
 export const wsUrl = (): string => {
   if (BASE) return BASE.replace(/^http/, "ws") + "/ws";
   const proto = window.location.protocol === "https:" ? "wss" : "ws";

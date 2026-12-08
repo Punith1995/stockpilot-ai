@@ -10,12 +10,12 @@ interface ResultsResp { timeframe: string; group: string; lastRunAt: string | nu
 
 /** Alert tabs on recent crosses (within the last 2 daily candles). The standalone RSI tabs are not shown; BUY ALL and SELL ALL still use RSI. */
 const ALERT_TABS: { key: TabKey; title: string; help: string }[] = [
-  { key: "tab1", title: "EMA 9 / 21", help: "EMA 9 crosses above EMA 21, in an uptrend." },
-  { key: "tab2", title: "MACD 12, 26, 9", help: "MACD line crosses above its signal line, starting from below the zero line, in an uptrend." },
-  { key: "tab4", title: "STRONG: EMA + MACD", help: "EMA 9/21 cross and MACD cross from below zero both happen within 3 candles, in an uptrend." },
+  { key: "tab1", title: "EMA 9/21 TREND CROSS", help: "Strategy 7 (NIFTY 200 stocks). BUY when the 9 EMA crosses above the 21 EMA with the close above both, on volume at least 1.5× the 20-day average. Only when NIFTY 50 and the stock are above their 200 EMA, the 50 EMA is rising over 10 days, ADX(14) is above 20, and results are not due within 3 trading days. Plan: buy at the next open, but skip it if the open is more than 1 ATR above today's close. Stop at the 10-day swing low, no more than 2 ATR below entry. Sell half at +2R and move the stop to breakeven; sell the rest on the 9/21 cross down." },
+  { key: "tab2", title: "MACD TREND PULLBACK", help: "Strategy 8 (NIFTY 200 stocks). BUY when MACD crosses back above its signal line with both above zero, after at least 3 days below it, on volume at least 1.2× the 20-day average. Only when NIFTY 50 and the stock are above their 200 EMA, the 50 EMA is rising, MACD is above zero, and results are not due within 3 trading days. Crosses below zero are never traded. Plan: buy at the next open, skipping it if the open is more than 1 ATR above today's close. Stop at the pullback low, no more than 2 ATR below entry. Sell half at +2R and move the stop to breakeven; sell the rest on a close below the 21 EMA." },
+  { key: "tab4", title: "STRONG: EMA + MACD", help: "Simple crosses (not strategies 7 and 8): an EMA 9/21 cross and a MACD cross from below zero both happen within 3 candles, in an uptrend." },
   { key: "tab5", title: "BUY ALL: EMA + MACD + RSI + STRONG", help: "EMA, MACD, RSI and STRONG buy alerts have all fired within the last 3 candles. Shows on the candle where the last of them completes, in an uptrend." },
-  { key: "sell1", title: "SELL: EMA 9 / 21", help: "EMA 9 crosses below EMA 21, in a downtrend." },
-  { key: "sell2", title: "SELL: MACD 12, 26, 9", help: "MACD line crosses below its signal line, starting from above the zero line, in a downtrend." },
+  { key: "sell1", title: "EXIT: EMA TREND", help: "Exits for strategy 7 trades: the 9 EMA crossed below the 21 EMA, or the stop was hit. Shown only for stocks the strategy would be holding." },
+  { key: "sell2", title: "EXIT: MACD PULLBACK", help: "Exits for strategy 8 trades: a close below the 21 EMA, or the stop was hit. Shown only for stocks the strategy would be holding." },
   { key: "sell4", title: "SELL STRONG: EMA + MACD", help: "EMA 9/21 cross-down and MACD cross-down from above zero both happen within 3 candles, in a downtrend." },
   { key: "sell5", title: "SELL ALL: EMA + MACD + RSI + STRONG", help: "EMA, MACD, RSI and STRONG sell alerts have all fired within the last 3 candles. Shows on the candle where the last of them completes, in a downtrend." },
 ];
@@ -23,11 +23,11 @@ const ALERT_TABS: { key: TabKey; title: string; help: string }[] = [
 type StrategyTabKey = "strat1" | "strat2";
 const STRATEGY_TABS: { key: StrategyTabKey; strategy: StrategyKey; title: string; help: string }[] = [
   {
-    key: "strat1", strategy: "rsiAdxSupertrend", title: "STRATEGY 1: RSI + ADX + SUPERTREND",
+    key: "strat1", strategy: "rsiAdxSupertrend", title: "RSI + ADX + SUPERTREND",
     help: "Swing and long-term. BUY on the confirmed daily candle: close above the 200 SMA, Supertrend bullish, ADX above 25 with +DI above -DI, RSI crosses above 50 and stays below 70, and volume above 1.2 times its 20-day average. SELL when Supertrend turns bearish, or RSI falls below 50 while -DI is above +DI. Stop = entry minus 1.5 ATR. Targets at 2R and 3R. Trailing stop = Supertrend line.",
   },
   {
-    key: "strat2", strategy: "donchian", title: "STRATEGY 2: DONCHIAN BREAKOUT",
+    key: "strat2", strategy: "donchian", title: "DONCHIAN BREAKOUT",
     help: "Swing and long-term. BUY on the confirmed daily candle that closes above the previous 20-day high, with close above the 200 SMA, ADX above 20 with +DI above -DI, and volume above 1.5 times its 20-day average. SELL when the close falls below the previous 20-day low while Supertrend is bearish. Stop = entry minus 2 ATR. Targets at 2R and 3R. Trailing stop = highest high since entry minus 2 ATR.",
   },
 ];
@@ -127,6 +127,7 @@ export function Alerts() {
   const all = results.data?.rows ?? [];
   const strategyKey = isStrategyTab(tab) ? STRATEGY_OF[tab] : null;
   const alertRows = strategyKey ? [] : all.filter((r) => r.tabs[tab as TabKey].fired);
+  const hasReasons = tab === "tab1" || tab === "tab2" || tab === "sell1" || tab === "sell2";
   const strategyRows = strategyKey
     ? all
         .filter((r) => r.strategies && SHOWN.includes(r.strategies[strategyKey].signal) && (stateFilter === "all" || r.strategies[strategyKey].signal === stateFilter))
@@ -169,6 +170,7 @@ export function Alerts() {
             ) : "No scan yet."}
             {results.data && <> · Results updated {clock(results.dataUpdatedAt)} IST</>}
           </div>
+          {(run?.notes ?? []).length > 0 && <ul className="text-xs text-amber">{run!.notes!.map((n) => <li key={n}>{n}</li>)}</ul>}
           <p className="text-xs text-muted">Scans run only when you press Scan. Automatic scans are off. Alerts only: this app never places orders.</p>
           {!token && <p className="text-xs text-amber">Add the admin token in Settings to run a scan.</p>}
           <ErrorLine error={start.error ?? cancel.error} />
@@ -213,7 +215,7 @@ export function Alerts() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="text-left text-xs text-muted">
-                <tr><th className="pb-2 font-medium">Stock</th><th className="pb-2 font-medium">Cap</th><th className="pb-2 text-right font-medium">Close</th><th className="pb-2 text-right font-medium">Change</th><th className="pb-2 font-medium">Signal (IST)</th><th className="pb-2 font-medium">Daily score</th><th className="pb-2 text-right font-medium"></th></tr>
+                <tr><th className="pb-2 font-medium">Stock</th><th className="pb-2 font-medium">Cap</th><th className="pb-2 text-right font-medium">Close</th><th className="pb-2 text-right font-medium">Change</th><th className="pb-2 font-medium">Signal (IST)</th>{hasReasons && <th className="pb-2 font-medium">Why</th>}<th className="pb-2 font-medium">Daily score</th><th className="pb-2 text-right font-medium"></th></tr>
               </thead>
               <tbody>
                 {alertRows.map((r) => (
@@ -223,6 +225,7 @@ export function Alerts() {
                     <td className="py-2.5 text-right">{fmt.inr(r.close)}</td>
                     <td className={`py-2.5 text-right ${tone(r.changePct)}`}>{fmt.pct(r.changePct)}</td>
                     <td className="py-2.5 text-muted">{r.tabs[tab as TabKey].at ? <>{fmt.time(r.tabs[tab as TabKey].at!)} <span className="text-xs">· {r.tabs[tab as TabKey].barsAgo === 0 ? "this candle" : `${r.tabs[tab as TabKey].barsAgo} candle ago`}</span></> : "—"}</td>
+                    {hasReasons && <td className="max-w-xs py-2.5 text-xs text-muted">{r.tabReasons?.[tab as TabKey] ?? "—"}</td>}
                     <td className="py-2.5">{r.daily ? <span className={r.daily.label === "Strong" ? "text-up" : r.daily.label === "Weak" ? "text-down" : "text-muted"}>{r.daily.label} {r.daily.score}/{r.daily.max}</span> : "—"}</td>
                     <td className="py-2.5 text-right"><Link to={`/charts?symbol=${r.symbol}`} className="rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:bg-white/5">Chart</Link></td>
                   </tr>

@@ -14,7 +14,7 @@ import { AppError } from "../utils/errors.js";
 
 const REFRESH_MS = 5 * 60_000;
 const MINUTE_DAYS = 60;
-const DAILY_DAYS = 400;
+const DAILY_DAYS = 600; // about 410 trading days: enough for the 200-day averages to settle
 const CORE = new Set<string>(SAMPLE_INSTRUMENTS.map((i) => i.symbol));
 /** Other stocks kept in memory at once. Each holds about 60 days of minute bars (roughly 2 MB), so the cache is capped. */
 const MAX_EXTRA = 40;
@@ -178,6 +178,46 @@ export class MarketData {
         this.lastError = code === "UNKNOWN_INSTRUMENT" ? `${(e as Error).message}. Showing SAMPLE data.` : "Kite data could not be loaded. Showing SAMPLE data.";
       }
     }
+  }
+
+  /** True when a Kite session is active (the engine's history loader needs it). */
+  get connected(): boolean { return this.kite.status().connected; }
+
+  /** Daily candles straight from Kite for the last `days` calendar days. Not cached here: the engine keeps its own store. */
+  async fetchDaily(symbol: string, days: number): Promise<Candle[]> {
+    const token = this.kite.accessToken();
+    if (!token || !this.env.KITE_API_KEY) throw new AppError(409, "NOT_CONNECTED", "Connect Kite first");
+    if (this.kiteData.instrumentCount === 0) await this.kiteData.loadInstruments(this.env.KITE_API_KEY, token);
+    try {
+      return (await this.kiteData.fetchCandles(this.env.KITE_API_KEY, token, symbol, "D", days)).candles;
+    } catch (e) {
+      if ((e as { code?: string }).code === "SESSION_EXPIRED") {
+        this.kite.markExpired();
+        throw new AppError(401, "SESSION_EXPIRED", "Kite session expired. Log in again.");
+      }
+      throw e;
+    }
+  }
+
+  /** Daily index candles straight from Kite, e.g. "NIFTY 50". */
+  async fetchIndexDaily(name: string, days: number): Promise<Candle[]> {
+    const token = this.kite.accessToken();
+    if (!token || !this.env.KITE_API_KEY) throw new AppError(409, "NOT_CONNECTED", "Connect Kite first");
+    if (this.kiteData.instrumentCount === 0) await this.kiteData.loadInstruments(this.env.KITE_API_KEY, token);
+    return (await this.kiteData.fetchIndexCandles(this.env.KITE_API_KEY, token, name, "D", days)).candles;
+  }
+
+  private indexCache = new Map<string, { candles: Candle[]; at: number }>();
+  /** Daily candles of an index such as "NIFTY 50", cached for 15 minutes. Empty when not connected. */
+  async indexDaily(name: string, days: number): Promise<Candle[]> {
+    const token = this.kite.accessToken();
+    if (!token || !this.env.KITE_API_KEY) return [];
+    const hit = this.indexCache.get(`${name}:${days}`);
+    if (hit && Date.now() - hit.at < 15 * 60_000) return hit.candles;
+    if (this.kiteData.instrumentCount === 0) await this.kiteData.loadInstruments(this.env.KITE_API_KEY, token);
+    const candles = (await this.kiteData.fetchIndexCandles(this.env.KITE_API_KEY, token, name, "D", days)).candles;
+    this.indexCache.set(`${name}:${days}`, { candles, at: Date.now() });
+    return candles;
   }
 
   status() {

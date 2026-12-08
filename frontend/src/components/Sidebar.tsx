@@ -5,6 +5,8 @@ const NAV = [
   { to: "/alerts", label: "Alerts", icon: "bell" },
   { to: "/charts", label: "Charts", icon: "chart" },
   { to: "/analysis", label: "Analysis", icon: "search" },
+  { to: "/strategies", label: "Strategies", icon: "target" },
+  { to: "/paper", label: "Paper", icon: "history" },
   { to: "/settings", label: "Settings", icon: "gear" },
   { to: "/about", label: "About", icon: "info" },
 ] as const;

@@ -13,22 +13,44 @@ export const INDEX_SOURCES: Record<Group, { name: string; url: string }> = {
   small: { name: "NIFTY Smallcap 250", url: "https://www.niftyindices.com/IndexConstituent/ind_niftysmallcap250list.csv" },
 };
 
+/** Extra lists used by the strategy engine (universes). They are not scan groups. NIFTY 500 = the three groups together. */
+export type ExtraList = "nifty50" | "nifty200";
+export const EXTRA_SOURCES: Record<ExtraList, { name: string; url: string }> = {
+  nifty50: { name: "NIFTY 50", url: "https://www.niftyindices.com/IndexConstituent/ind_nifty50list.csv" },
+  nifty200: { name: "NIFTY 200", url: "https://www.niftyindices.com/IndexConstituent/ind_nifty200list.csv" },
+};
+
 const REFRESH_MS = 24 * 60 * 60_000;
 const MIN_MEMBERS = 50; // a shorter file is treated as a bad download
 
-/** Reads the Symbol column of an NSE constituent CSV. */
-export function parseConstituents(csv: string): string[] {
+/** Reads the Symbol (and Industry, when present) columns of an NSE constituent CSV. */
+export function parseConstituentRows(csv: string, minMembers = MIN_MEMBERS): { symbol: string; industry: string | null }[] {
   const rows = parseCsv(csv);
-  const idx = rows[0]?.findIndex((h) => h.trim().toLowerCase() === "symbol") ?? -1;
+  const head = rows[0]?.map((h) => h.trim().toLowerCase()) ?? [];
+  const idx = head.indexOf("symbol");
+  const ind = head.indexOf("industry");
   if (idx < 0) throw new Error("file has no Symbol column");
-  const symbols = rows.slice(1).map((r) => (r[idx] ?? "").trim().toUpperCase()).filter((s) => /^[A-Z0-9&-]{1,20}$/.test(s));
-  if (symbols.length < MIN_MEMBERS) throw new Error(`only ${symbols.length} symbols found`);
-  return [...new Set(symbols)];
+  const seen = new Set<string>();
+  const out: { symbol: string; industry: string | null }[] = [];
+  for (const r of rows.slice(1)) {
+    const symbol = (r[idx] ?? "").trim().toUpperCase();
+    if (!/^[A-Z0-9&-]{1,20}$/.test(symbol) || seen.has(symbol)) continue;
+    seen.add(symbol);
+    out.push({ symbol, industry: ind >= 0 ? (r[ind] ?? "").trim() || null : null });
+  }
+  if (out.length < minMembers) throw new Error(`only ${out.length} symbols found`);
+  return out;
+}
+
+export function parseConstituents(csv: string): string[] {
+  return parseConstituentRows(csv).map((r) => r.symbol);
 }
 
 export class IndexLists {
   private members: Record<Group, Set<string>> = { large: new Set(), mid: new Set(), small: new Set() };
-  private errors: Partial<Record<Group, string>> = {};
+  private extra: Record<ExtraList, Set<string>> = { nifty50: new Set(), nifty200: new Set() };
+  private sectors = new Map<string, string>();
+  private errors: Partial<Record<Group | ExtraList, string>> = {};
   private loadedAt: string | null = null;
   private timer: NodeJS.Timeout | null = null;
   private inflight: Promise<void> | null = null;
@@ -49,10 +71,27 @@ export class IndexLists {
           signal: AbortSignal.timeout(20_000),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        this.members[g] = new Set(parseConstituents(await res.text()));
+        const rows = parseConstituentRows(await res.text());
+        this.members[g] = new Set(rows.map((r) => r.symbol));
+        for (const r of rows) if (r.industry) this.sectors.set(r.symbol, r.industry);
         delete this.errors[g];
       } catch (e) {
         this.errors[g] = `${INDEX_SOURCES[g].name}: ${(e as Error).message}`;
+      }
+    }
+    for (const x of Object.keys(EXTRA_SOURCES) as ExtraList[]) {
+      try {
+        const res = await fetchImpl(EXTRA_SOURCES[x].url, {
+          headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", Accept: "text/csv,*/*", Referer: "https://www.niftyindices.com/" },
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const rows = parseConstituentRows(await res.text(), x === "nifty50" ? 40 : MIN_MEMBERS);
+        this.extra[x] = new Set(rows.map((r) => r.symbol));
+        for (const r of rows) if (r.industry) this.sectors.set(r.symbol, r.industry);
+        delete this.errors[x];
+      } catch (e) {
+        this.errors[x] = `${EXTRA_SOURCES[x].name}: ${(e as Error).message}`;
       }
     }
     this.loadedAt = new Date().toISOString();
@@ -64,6 +103,16 @@ export class IndexLists {
     this.timer = setInterval(() => { void this.refresh().catch(() => undefined); }, REFRESH_MS);
     this.timer.unref();
   }
+
+  /** Today's members of an engine universe. NIFTY 500 is the three scan groups together. */
+  membersOf(id: "nifty50" | "nifty200" | "nifty500"): string[] {
+    if (id === "nifty500") return [...new Set([...this.members.large, ...this.members.mid, ...this.members.small])];
+    return [...this.extra[id]];
+  }
+
+  /** Industry from the NSE list files, used as the sector for the sector cap. */
+  sectorOf(symbol: string): string | null { return this.sectors.get(symbol) ?? null; }
+  sectorMap(): Map<string, string> { return new Map(this.sectors); }
 
   groupOf(symbol: string): Group | null {
     if (this.members.large.has(symbol)) return "large";
@@ -96,6 +145,7 @@ export class IndexLists {
         count: this.members[g].size,
         error: this.errors[g] ?? null,
       })),
+      universes: (Object.keys(EXTRA_SOURCES) as ExtraList[]).map((x) => ({ id: x, name: EXTRA_SOURCES[x].name, count: this.extra[x].size, error: this.errors[x] ?? null })),
       note: this.loadedAt ? "Downloaded from niftyindices.com (NSE). Refreshes every 24 hours." : "Not downloaded yet.",
     };
   }
