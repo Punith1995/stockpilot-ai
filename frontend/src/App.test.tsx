@@ -24,6 +24,12 @@ function mockApi() {
     if (url.includes("/index-lists/status")) return json({ loadedAt: null, groups: [], note: "" });
     if (url.includes("/scans/results")) return json({ timeframe: "1D", group: "all", lastRunAt: null, count: 0, rows: [], state: null });
     if (url.includes("/scans/status")) return json({ state: null });
+    if (url.includes("/engine/strategies")) {
+      const mk = (number: number, id: string, name: string) => ({ id, name, number, summary: "s", kind: "swing", rebalance: "daily", params: { a: 1 }, defaults: { a: 1 }, choices: {}, edited: false, scenarios: [], requires: {}, inPaperBooks: [] });
+      return json({ items: [mk(1, "momentum-30", "Momentum 30"), mk(7, "ema-trend-cross", "EMA 9/21 trend cross")], note: "" });
+    }
+    if (url.includes("/engine/data")) return json({ symbols: 0, indexBars: 0, firstDate: null, lastDate: null, updatedAt: null, job: null, suspectGaps: [], suspectGapCount: 0, reference: [], universes: [], note: "in memory" });
+    if (url.includes("/engine/paper")) return json({ mode: "PAPER", lastRunAt: null, killSwitchMultiple: 1.5, job: null, latestDataDate: null, note: "", books: [{ id: "swing-trend", name: "EMA + MACD trend (shared limits)", strategies: ["ema-trend-cross"], strategyNames: ["EMA 9/21 trend cross"], capital: 500000, started: false, lastDate: null, cash: 500000, equity: 500000, pnl: 0, positions: [], pending: [], trades: [], journal: [], equityCurve: [], paused: [], drawdowns: {}, killSwitchRef: { "ema-trend-cross": null } }] });
     return json({});
   }));
 }
@@ -68,11 +74,31 @@ describe("app shell", () => {
     await waitFor(() => expect(screen.getByText("Page not found.")).toBeInTheDocument());
   });
 
-  it("removes the old pages from the menu", async () => {
+  it("shows the current menu without the old pages", async () => {
     renderAt("/");
     await screen.findByRole("tablist", { name: "Alert tabs" });
     expect(screen.queryByText("Watchlist")).toBeNull();
     expect(screen.queryByText("Backtesting")).toBeNull();
-    expect(screen.queryByText("Strategies")).toBeNull();
+    expect(screen.getAllByText("Strategies").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Paper").length).toBeGreaterThan(0);
+  });
+
+  it("lists the eight engine strategies with their numbers", async () => {
+    renderAt("/strategies");
+    expect(await screen.findByText("1. Momentum 30")).toBeInTheDocument();
+    expect(screen.getByText("7. EMA 9/21 trend cross")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load 11 years" })).toBeDisabled(); // no admin token
+  });
+
+  it("shows paper books and the paper-only label", async () => {
+    renderAt("/paper");
+    expect(await screen.findByText("EMA + MACD trend (shared limits)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run today" })).toBeDisabled();
+  });
+
+  it("names the EMA and MACD tabs after strategies 7 and 8", async () => {
+    renderAt("/alerts");
+    expect(await screen.findByRole("tab", { name: /^EMA 9\/21 TREND CROSS/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^MACD TREND PULLBACK/ })).toBeInTheDocument();
   });
 });

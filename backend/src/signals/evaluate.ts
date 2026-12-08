@@ -3,8 +3,10 @@
  *
  *  Buy (uptrend): EMA 9 > EMA 21 AND close > EMA 21 on the candle that fires.
  *  Sell (downtrend, the mirror): EMA 9 < EMA 21 AND close < EMA 21 on the candle that fires.
- *  Tab 1 / Sell 1: EMA 9 crosses above / below EMA 21.
- *  Tab 2 / Sell 2: MACD line crosses above / below its signal line, starting from the zero line (MACD was below 0 / above 0 on the candle before).
+ *  Tab 1 / Tab 2 and Sell 1 / Sell 2: entries and exits of engine strategy 7 (EMA 9/21 trend cross) and 8 (MACD trend pullback),
+ *    passed in as overrides by the scanner and the chart. Without overrides they fall back to the simple crosses below.
+ *  Simple EMA cross: EMA 9 crosses above / below EMA 21. Simple MACD cross: MACD crosses its signal line, starting from the
+ *    zero line (MACD was below 0 / above 0 on the candle before). STRONG and ALL always use these simple crosses.
  *  Tab 3 / Sell 3: RSI(14) crosses above / below its SMA(14) while RSI is at or above / below 50.
  *  Tab 4 / Sell 4 (strong): Tab 1 and Tab 2 (or Sell 1 and Sell 2) both fire within the last 3 candles, the second completing on this candle.
  *  Tab 5 / Sell 5 (all): Tab 1, Tab 2, Tab 3 and Tab 4 (or the sell mirrors) have all fired within the last 3 candles.
@@ -20,8 +22,8 @@ export const WINDOW = 3; // STRONG pairs Tab 1 and Tab 2 within this many candle
 export const LOOKBACK = 2; // an alert counts only if it fired within this many closed candles (recent crosses only)
 
 export const TAB_LABELS: Record<TabKey, string> = {
-  tab1: "BUY EMA", tab2: "BUY MACD", tab3: "BUY RSI", tab4: "BUY STRONG", tab5: "BUY ALL",
-  sell1: "SELL EMA", sell2: "SELL MACD", sell3: "SELL RSI", sell4: "SELL STRONG", sell5: "SELL ALL",
+  tab1: "EMA TREND BUY", tab2: "MACD PULLBACK BUY", tab3: "BUY RSI", tab4: "BUY STRONG", tab5: "BUY ALL",
+  sell1: "EMA TREND EXIT", sell2: "MACD PULLBACK EXIT", sell3: "SELL RSI", sell4: "SELL STRONG", sell5: "SELL ALL",
 };
 
 export interface Frame {
@@ -83,8 +85,10 @@ export function downtrendAt(f: Frame, i: number): boolean {
   return e9 != null && e21 != null && e9 < e21 && f.closes[i] < e21;
 }
 
+export type EventOverrides = Partial<Record<"tab1" | "tab2" | "sell1" | "sell2", boolean[]>>;
+
 /** Every bar's event flags. Tab 4 / Sell 4 are true only on the bar where the second of the pair completes. */
-export function eventsFor(f: Frame): Events {
+export function eventsFor(f: Frame, overrides: EventOverrides = {}): Events {
   const n = f.closes.length;
   const ev = Object.fromEntries(TAB_KEYS.map((k) => [k, [] as boolean[]])) as Events;
   const anyIn = (arr: boolean[], i: number) => { for (let j = Math.max(0, i - WINDOW + 1); j <= i; j++) if (arr[j]) return true; return false; };
@@ -117,6 +121,10 @@ export function eventsFor(f: Frame): Events {
   for (let i = 0; i < n; i++) {
     ev.tab5.push(buyRaw[i] && !(i > 0 && buyRaw[i - 1]));
     ev.sell5.push(sellRaw[i] && !(i > 0 && sellRaw[i - 1]));
+  }
+  for (const k of ["tab1", "tab2", "sell1", "sell2"] as const) {
+    const o = overrides[k];
+    if (o) ev[k] = Array.from({ length: n }, (_, i) => Boolean(o[i]));
   }
   return ev;
 }

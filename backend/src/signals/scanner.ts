@@ -11,11 +11,14 @@ import { computeFrame, eventsFor, lastClosedIndex, LOOKBACK, MIN_BARS, snapshotA
 import { runDonchian, runRsiAdxSupertrend, strategyStatus, type StrategyStatus } from "./strategy-pack.js";
 import type { Candle } from "../domain/candles.js";
 import { AppError } from "../utils/errors.js";
+import type { Engine } from "../engine/service.js";
 
 export interface ScanRow {
   symbol: string; group: Group; timeframe: Timeframe; time: number;
   close: number; changePct: number | null;
   tabs: Record<TabKey, TabStatus>;
+  /** Why the EMA and MACD tabs fired (strategies 7 and 8), keyed by tab. */
+  tabReasons: Partial<Record<TabKey, string>>;
   strategies: { rsiAdxSupertrend: StrategyStatus; donchian: StrategyStatus } | null; // daily rows only
   dailyBars: number;
   long: LongTerm | null; // weekly long-term metrics, daily rows only
@@ -39,6 +42,7 @@ export interface ScanRun {
   status: "running" | "done" | "cancelled" | "failed";
   total: number; done: number; failed: number;
   startedAt: string; finishedAt: string | null; error: string | null;
+  notes: string[];
 }
 
 export class Scanner {
@@ -51,7 +55,7 @@ export class Scanner {
   private log: SignalLogEntry[] = [];
   private logKeys = new Set<string>();
 
-  constructor(private market: MarketData, private lists: IndexLists) {}
+  constructor(private market: MarketData, private lists: IndexLists, private engine: Engine | null = null) {}
 
   /** Historical record of fresh strategy BUY and SELL signals, newest first. */
   signalLog(strategy?: SignalLogEntry["strategy"]): SignalLogEntry[] {
@@ -95,7 +99,7 @@ export class Scanner {
     const run: ScanRun = {
       id: `S${++this.seq}`, trigger, groups, timeframes: [...SCAN_TIMEFRAMES],
       status: "running", total: targets.length, done: 0, failed: 0,
-      startedAt: new Date().toISOString(), finishedAt: null, error: null,
+      startedAt: new Date().toISOString(), finishedAt: null, error: null, notes: [],
     };
     this.current = run;
     void this.work(run, targets);
@@ -104,11 +108,17 @@ export class Scanner {
 
   private async work(run: ScanRun, targets: { symbol: string; group: Group }[]): Promise<void> {
     const fresh = new Map<Timeframe, ScanRow[]>(SCAN_TIMEFRAMES.map((t) => [t, []]));
+    // NIFTY 50 daily candles, loaded once per scan, for the EMA and MACD tab strategies' market filter.
+    let indexCandles: Candle[] = [];
+    if (this.engine && typeof this.market.indexDaily === "function") {
+      try { indexCandles = await this.market.indexDaily(this.engine.cfg.data.indexName, 600); }
+      catch { run.notes.push("NIFTY 50 candles could not be loaded, so the EMA and MACD tabs are empty this time."); }
+    }
     try {
       for (const t of targets) {
         if (this.cancelRequested) { run.status = "cancelled"; break; }
         try {
-          const rows = await this.evaluate(t.symbol, t.group);
+          const rows = await this.evaluate(t.symbol, t.group, indexCandles, run);
           if (rows) for (const r of rows) fresh.get(r.timeframe)!.push(r);
           else run.failed++;
         } catch (e) {
@@ -140,7 +150,7 @@ export class Scanner {
   }
 
   /** Loads the stock once, then scores every timeframe from that load. */
-  private async evaluate(symbol: string, group: Group): Promise<ScanRow[] | null> {
+  private async evaluate(symbol: string, group: Group, indexCandles: Candle[] = [], run?: ScanRun): Promise<ScanRow[] | null> {
     await loadedCandles(this.market, symbol, "1D"); // loads from Kite once, checks Kite is live
     const daily = candlesFor(this.market, symbol, "1D");
     const weekly = candlesFor(this.market, symbol, "1W");
@@ -155,6 +165,21 @@ export class Scanner {
       if (i < MIN_BARS - 1) continue;
       const f = computeFrame(candles);
       const latest = snapshotAt(candles, f, i);
+      let tabs: Record<TabKey, TabStatus>;
+      const tabReasons: Partial<Record<TabKey, string>> = {};
+      if (this.engine && tf === "1D") {
+        const ao = this.engine.alertOverrides(symbol, candles, indexCandles);
+        if (ao.warning && run && !run.notes.includes(ao.warning)) run.notes.push(ao.warning);
+        tabs = tabStatus(candles, eventsFor(f, ao.overrides));
+        for (const k of ["tab1", "tab2", "sell1", "sell2"] as const) {
+          const st = tabs[k];
+          if (!st.fired || st.barsAgo == null) continue;
+          const why = ao.reasons[k]?.get(i - st.barsAgo);
+          if (why) tabReasons[k] = why;
+        }
+      } else {
+        tabs = tabStatus(candles, eventsFor(f));
+      }
       const strategies = tf === "1D" ? {
         rsiAdxSupertrend: strategyStatus("rsi-adx-supertrend", candles, runRsiAdxSupertrend(candles), LOOKBACK),
         donchian: strategyStatus("donchian", candles, runDonchian(candles), LOOKBACK),
@@ -162,7 +187,7 @@ export class Scanner {
       out.push({
         symbol, group, timeframe: tf, time: candles[i].time,
         close: latest.close, changePct: latest.changePct,
-        tabs: tabStatus(candles, eventsFor(f)), latest, strategies,
+        tabs, tabReasons, latest, strategies,
         dailyBars: daily.length,
         long: tf === "1D" ? longTerm : null,
         daily: dailyScore, weekly: weeklyScore,

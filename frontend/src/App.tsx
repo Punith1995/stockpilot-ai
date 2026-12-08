@@ -5,6 +5,8 @@ import { Charts } from "./pages/Charts";
 import { Analysis } from "./pages/Analysis";
 import { Settings } from "./pages/Settings";
 import { About } from "./pages/About";
+import { Strategies } from "./pages/Strategies";
+import { Paper } from "./pages/Paper";
 
 export default function App() {
   return (
@@ -14,6 +16,8 @@ export default function App() {
         <Route path="alerts" element={<Alerts />} />
         <Route path="charts" element={<Charts />} />
         <Route path="analysis" element={<Analysis />} />
+        <Route path="strategies" element={<Strategies />} />
+        <Route path="paper" element={<Paper />} />
         <Route path="settings" element={<Settings />} />
         <Route path="about" element={<About />} />
         <Route path="*" element={<p className="py-20 text-center text-muted">Page not found.</p>} />

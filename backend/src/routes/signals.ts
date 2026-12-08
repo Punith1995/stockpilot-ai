@@ -10,6 +10,7 @@ import { computeFrame, eventsFor, lastClosedIndex, MIN_BARS, snapshotAt, TAB_KEY
 import { requireAdmin } from "./middleware.js";
 import { YahooFundamentals, type Fundamentals } from "../fundamentals/yahoo.js";
 import { scoreFundamentals, type FundScore } from "../fundamentals/score.js";
+import type { Engine } from "../engine/service.js";
 
 export interface LongPick {
   symbol: string; group: Group; close: number;
@@ -19,13 +20,13 @@ export interface LongPick {
   fundError: string | null;
 }
 
-export interface SignalDeps { env: Env; market: MarketData; lists: IndexLists; scanner: Scanner }
+export interface SignalDeps { env: Env; market: MarketData; lists: IndexLists; scanner: Scanner; engine?: Engine | null }
 
 const symbolParam = z.string().regex(/^[A-Z0-9&-]{1,20}$/);
 const tfParam = z.enum(SCAN_TIMEFRAMES);
 const groupParam = z.enum(["large", "mid", "small"]);
 
-export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps): Router {
+export function createSignalsRouter({ env, market, lists, scanner, engine = null }: SignalDeps): Router {
   const r = Router();
   const admin = requireAdmin(env.ADMIN_TOKEN);
   const fundamentals = new YahooFundamentals();
@@ -81,19 +82,29 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
       const from = Math.max(0, candles.length - 300);
       const slice = candles.slice(from);
       // Buy and sell markers for every alert tab and both strategies, on completed candles only.
-      const ev = eventsFor(f);
+      // The EMA and MACD tabs come from engine strategies 7 and 8, which need NIFTY 50 candles.
+      let overrides = {};
+      let tabNote: string | null = null;
+      if (engine) {
+        let indexCandles: Awaited<ReturnType<MarketData["indexDaily"]>> = [];
+        try { indexCandles = await market.indexDaily(engine.cfg.data.indexName, 600); } catch { /* reported below */ }
+        const ao = engine.alertOverrides(sym, candles, indexCandles);
+        overrides = ao.overrides;
+        tabNote = ao.warning;
+      }
+      const ev = eventsFor(f, overrides);
       const last = lastClosedIndex(candles);
       const s1 = runRsiAdxSupertrend(candles), s2 = runDonchian(candles);
       const markers: { index: number; time: number; label: string; side: "buy" | "sell" }[] = [];
       for (let j = from; j <= last; j++) {
         for (const k of TAB_KEYS) {
-          if (!ev[k][j]) continue;
+          if (!ev[k][j] || k === "tab3" || k === "sell3") continue; // the RSI tabs are not shown
           markers.push({ index: j - from, time: candles[j].time, label: TAB_LABELS[k], side: k.startsWith("sell") ? "sell" : "buy" });
         }
-        if (s1.buy[j]) markers.push({ index: j - from, time: candles[j].time, label: "STRATEGY 1 BUY", side: "buy" });
-        if (s1.sell[j]) markers.push({ index: j - from, time: candles[j].time, label: "STRATEGY 1 SELL", side: "sell" });
-        if (s2.buy[j]) markers.push({ index: j - from, time: candles[j].time, label: "STRATEGY 2 BUY", side: "buy" });
-        if (s2.sell[j]) markers.push({ index: j - from, time: candles[j].time, label: "STRATEGY 2 SELL", side: "sell" });
+        if (s1.buy[j]) markers.push({ index: j - from, time: candles[j].time, label: "SUPERTREND BUY", side: "buy" });
+        if (s1.sell[j]) markers.push({ index: j - from, time: candles[j].time, label: "SUPERTREND SELL", side: "sell" });
+        if (s2.buy[j]) markers.push({ index: j - from, time: candles[j].time, label: "DONCHIAN BUY", side: "buy" });
+        if (s2.sell[j]) markers.push({ index: j - from, time: candles[j].time, label: "DONCHIAN SELL", side: "sell" });
       }
       const sliceOf = (a: (number | null)[]) => a.slice(from);
       const bands = {
@@ -101,7 +112,7 @@ export function createSignalsRouter({ env, market, lists, scanner }: SignalDeps)
         supertrend: sliceOf(s1.lines.supertrend),
       };
       res.json({
-        markers,
+        markers, tabNote,
         symbol: sym, timeframe: tf, group: lists.groupOf(sym),
         lastClosedIndex: lastClosedIndex(candles) - from,
         candles: slice.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })),

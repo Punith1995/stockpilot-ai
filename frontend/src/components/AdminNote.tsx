@@ -12,7 +12,7 @@ export function AdminNote() {
   if (token) return null;
   return (
     <div className="rounded-lg border border-amber/40 bg-amber/10 px-4 py-3 text-sm text-amber">
-      Changes need the admin token. <Link to="/settings" className="underline">Add it in Settings</Link>. It is kept in memory only.
+      Changes need the admin token. <Link to="/settings" className="underline">Add it in Settings</Link>. It is saved in this browser.
     </div>
   );
 }

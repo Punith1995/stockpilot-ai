@@ -86,15 +86,15 @@ export interface Snapshot { time: number; close: number; changePct: number | nul
 export interface Check { label: string; pass: boolean }
 export interface TechScore { score: number; max: number; label: "Strong" | "Moderate" | "Weak"; checks: Check[] }
 export type Group = "large" | "mid" | "small";
-export interface ScanRun { id: string; trigger: "manual" | "auto"; timeframes: string[]; groups: Group[]; status: "running" | "done" | "cancelled" | "failed"; total: number; done: number; failed: number; startedAt: string; finishedAt: string | null; error: string | null }
+export interface ScanRun { id: string; trigger: "manual" | "auto"; timeframes: string[]; groups: Group[]; status: "running" | "done" | "cancelled" | "failed"; total: number; done: number; failed: number; startedAt: string; finishedAt: string | null; error: string | null; notes?: string[] }
 export type StrategySignal = "BUY" | "SELL" | "HOLD" | "WAIT";
 export type StrategyKey = "rsiAdxSupertrend" | "donchian";
 export interface StrategyLevels { entry: number; stop: number; target1: number; target2: number; trailingStop: number }
 export interface StrategyStatus { id: string; signal: StrategySignal; fresh: boolean; at: number | null; barsAgo: number | null; trend: "Bullish" | "Bearish"; levels: StrategyLevels | null; values: Record<string, number | null>; history: { signals: number; avgForward20Pct: number | null; winRatePct: number | null } }
 export interface SignalLogEntry { key: string; symbol: string; group: Group; strategy: StrategyKey; signal: "BUY" | "SELL"; time: number; close: number; loggedAt: string; levels: StrategyLevels | null }
-export interface ScanRow { symbol: string; group: Group; timeframe: string; time: number; close: number; changePct: number | null; tabs: Record<TabKey, TabStatus>; strategies: Record<StrategyKey, StrategyStatus> | null; dailyBars: number; latest: Snapshot; daily: TechScore | null; weekly: TechScore | null }
+export interface ScanRow { symbol: string; group: Group; timeframe: string; time: number; close: number; changePct: number | null; tabs: Record<TabKey, TabStatus>; tabReasons?: Partial<Record<TabKey, string>>; strategies: Record<StrategyKey, StrategyStatus> | null; dailyBars: number; latest: Snapshot; daily: TechScore | null; weekly: TechScore | null }
 export interface ListsStatus { loadedAt: string | null; groups: { group: Group; name: string; count: number; error: string | null }[]; note: string }
-export interface ChartData { symbol: string; timeframe: string; group: Group | null; lastClosedIndex: number; candles: Candle[]; ema9: (number | null)[]; ema21: (number | null)[]; macd: (number | null)[]; macdSignal: (number | null)[]; macdHist: (number | null)[]; rsi14: (number | null)[]; rsiSma14: (number | null)[]; markers: ChartMarker[]; bands: { donchianUpper: (number | null)[]; donchianMiddle: (number | null)[]; donchianLower: (number | null)[]; supertrend: (number | null)[] } }
+export interface ChartData { symbol: string; timeframe: string; group: Group | null; lastClosedIndex: number; candles: Candle[]; ema9: (number | null)[]; ema21: (number | null)[]; macd: (number | null)[]; macdSignal: (number | null)[]; macdHist: (number | null)[]; rsi14: (number | null)[]; rsiSma14: (number | null)[]; markers: ChartMarker[]; tabNote?: string | null; bands: { donchianUpper: (number | null)[]; donchianMiddle: (number | null)[]; donchianLower: (number | null)[]; supertrend: (number | null)[] } }
 export interface LongPick { symbol: string; group: Group; close: number; weeklyUptrend: boolean; weeklySupertrendUp: boolean; weeklyMacdUp: boolean; weeklyRsi: number | null; weeklyAdx: number | null; techScore: number; total: number; fund: { score: number; max: number; known: number; label: string } | null; fundError: string | null }
 export interface ChartMarker { index: number; time: number; label: string; side: "buy" | "sell"; score: number | null }
 export interface AnalysisView { symbol: string; group: Group | null; daily: { timeframe: string; latest?: Snapshot; score?: TechScore | null; tabs?: Record<TabKey, TabStatus>; error?: string }; weekly: { timeframe: string; latest?: Snapshot; score?: TechScore | null; tabs?: Record<TabKey, TabStatus>; error?: string }; verdict: { swing: string; longTerm: string }; fundamentals: FundamentalsView }
@@ -108,3 +108,45 @@ export interface FundamentalsView {
   score?: { score: number; known: number; max: number; label: string; checks: FundCheck[] };
 }
 export interface RankRow { symbol: string; group: Group; close: number; changePct: number | null; dailyScore: number; dailyLabel: string; weeklyScore: number; weeklyLabel: string; alerts: string[] }
+
+// ------------------------------------------------------------------ strategy engine
+
+export type ParamValue = number | string | boolean;
+export interface EngineStrategy {
+  id: string; name: string; summary: string; kind: "swing" | "portfolio"; rebalance: "daily" | "monthly" | "quarterly"; number: number;
+  params: Record<string, ParamValue>; defaults: Record<string, ParamValue>; choices: Record<string, string[]>; edited: boolean;
+  scenarios: string[]; requires: { fundamentals?: string; results?: string }; inPaperBooks: string[];
+}
+export interface EngineMetrics {
+  startEquity: number; endEquity: number; totalReturnPct: number; cagrPct: number | null; maxDrawdownPct: number;
+  sharpe: number | null; sortino: number | null; calmar: number | null; positions: number; winRatePct: number | null;
+  avgWin: number | null; avgLoss: number | null; avgWinPct: number | null; avgLossPct: number | null;
+  turnoverPerYear: number | null; exposurePct: number | null; costDragPctPerYear: number | null; costs: number; slippage: number; years: number; days: number;
+}
+export interface LoadJob { id: string; status: "running" | "done" | "failed" | "cancelled"; years: number; total: number; done: number; failed: string[]; startedAt: string; finishedAt: string | null; error: string | null }
+export interface ReferenceStatus { kind: "constituents" | "fundamentals" | "results"; source: "file" | "upload" | null; rows: number; errors: string[]; note: string }
+export interface EngineDataStatus {
+  symbols: number; indexBars: number; firstDate: string | null; lastDate: string | null; updatedAt: string | null; job: LoadJob | null;
+  suspectGaps: { symbol: string; date: string; movePct: number }[]; suspectGapCount: number;
+  reference: ReferenceStatus[]; universes: { id: string; members: number; pointInTime: boolean }[]; note: string;
+}
+export interface EngineJob<T = unknown> { id: string; kind: "backtest" | "compare" | "paper"; status: "running" | "done" | "failed"; progress: string; startedAt: string; finishedAt: string | null; error: string | null; request: unknown; result: T | null }
+export interface EngineTrade { positionId: string; strategyId: string; symbol: string; tag: string | null; entryDate: string; entryPrice: number; exitDate: string; exitPrice: number; qty: number; grossPnl: number; costs: number; netPnl: number; rMultiple: number | null; daysHeld: number; exitReason: string }
+export interface BacktestView {
+  strategies: { id: string; name: string; params: Record<string, ParamValue> }[];
+  warnings: string[];
+  run: { from: string; to: string; metrics: EngineMetrics; equity: { date: string; equity: number; invested: number }[]; trades: EngineTrade[]; tradeCount: number; open: { strategyId: string; symbol: string; qty: number; entryPrice: number; entryDate: string; lastClose: number; unrealized: number }[]; skipped: number };
+  split: { inSample: EngineMetrics; outOfSample: EngineMetrics; splitDate: string } | null;
+  walkForward: { folds: { trainFrom: string; trainTo: string; testFrom: string; testTo: string; chosen: string; trainSharpe: number | null; test: EngineMetrics }[]; combined: EngineMetrics | null; note: string } | null;
+  sensitivity: { name: string; params: Record<string, ParamValue>; metrics: EngineMetrics }[] | null;
+}
+export interface CompareView { rows: { id: string; name: string; blocked: string | null; warnings: string[]; metrics: EngineMetrics | null; outOfSample: EngineMetrics | null }[]; from: string; to: string; warnings: string[] }
+export interface EnginePosition { id: string; strategyId: string; symbol: string; qty: number; entryPrice: number; entryDate: string; stop: number | null; target: { price: number; fraction: number; done: boolean } | null; tag: string | null; reason: string; lastClose: number | null; unrealized: number | null }
+export interface PaperBookView {
+  id: string; name: string; strategies: string[]; strategyNames: string[]; capital: number; started: boolean; lastDate: string | null;
+  cash: number; equity: number; pnl: number; positions: EnginePosition[];
+  pending: { strategyId: string; signalDate: string; symbol: string; action: "BUY" | "SELL"; reason: string; targetWeight?: number; tag?: string }[];
+  trades: EngineTrade[]; journal: { date: string; strategyId: string | null; symbol: string | null; kind: string; text: string }[];
+  equityCurve: { date: string; equity: number }[]; paused: string[]; drawdowns: Record<string, { peak: number; ddPct: number }>; killSwitchRef: Record<string, number | null>;
+}
+export interface PaperView { mode: "PAPER"; lastRunAt: string | null; killSwitchMultiple: number; job: EngineJob<{ reports: { bookId: string; daysProcessed: number; skippedStrategies: { id: string; why: string }[] }[]; dataDay: string | null }> | null; latestDataDate: string | null; books: PaperBookView[]; note: string }

@@ -98,7 +98,8 @@ export function Charts() {
                 className={`rounded-md border px-2 py-1 ${overlay.supertrend ? "border-accent bg-accent/15 text-[#7aa2ff]" : "border-line"}`}>Supertrend</button>
             </div>
             <PriceChart candles={d.candles} lines={lines} markers={d.markers} height={phone() ? 300 : 420} />
-            <p className="mt-2 text-xs text-muted">Signals: green arrow under the candle = BUY (name shown), red arrow over the candle = SELL (name shown). Covers every alert tab and both strategies, on completed daily candles. Alerts only: nothing is ordered.</p>
+            <p className="mt-2 text-xs text-muted">Signals: green arrow under the candle = BUY (name shown), red arrow over the candle = SELL (name shown). Covers the EMA trend and MACD pullback strategies, STRONG, BUY ALL, Supertrend and Donchian, on completed daily candles. Alerts only: nothing is ordered.</p>
+            {d.tabNote && <p className="mt-2 text-xs text-amber">{d.tabNote}</p>}
             {recentSignals.length > 0 ? (
               <div className="mt-3 overflow-x-auto">
                 <p className="mb-1 text-xs text-muted">Latest signals on this chart</p>

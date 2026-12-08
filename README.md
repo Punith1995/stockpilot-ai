@@ -1,110 +1,107 @@
 # StockPilot AI
 
-A research and paper-trading platform for NSE stocks, with a TypeScript backend and a React frontend.
+A personal research and paper-trading app for NSE stocks: Zerodha Kite Connect for market data,
+a TypeScript backend and a React frontend, deployed on Render.
 
-**Paper trading only.** No real orders can be placed. All market data is SAMPLE (generated), not NSE data. Read "Limitations" before using it.
+**Paper trading only.** Nothing in this app can place, modify or cancel a real order. All fills are simulated.
 
 ## Layout
 ```
-backend/    Express + TypeScript API, WebSocket, strategy, risk gate, backtester, paper engine, Kite login code
-frontend/   React + Vite + Tailwind app with 24 pages
-render.yaml Render Blueprint: backend web service + frontend static site
-.env.example
+backend/            Express + TypeScript API
+  config/engine.json  the single config for strategies, risk limits and trading costs
+  data/               your CSV files (index history, fundamentals, results dates) and templates
+  src/engine/         strategy engine: data, indicators, costs, risk, strategies, backtester, paper trading
+  src/signals/        daily scanner, alert tabs, chart markers, long-term picks
+frontend/           React + Vite + Tailwind app
+render.yaml         Render Blueprint: backend web service + frontend static site (free plans)
 ```
 
-## UI status against the reference screenshot
-- Restyled to the screenshot layout and colours: sidebar and top bar, Dashboard, Market Overview, Stock Scanner, Advanced Charts (price with EMA 20/50, RSI 14, MACD), Backtesting (equity and drawdown charts), Paper Trading, Strategy Builder (editable; test and save), Strategy Lab (comparison bars), AI Analyst, Live Trading (order button disabled), Portfolio & Risk, Alerts with Watchlists tab, Settings (Zerodha card).
-- Not checked by eye against the screenshot. Spacing and fonts may differ. Reports and Connection keep their earlier layout.
-- Strategy Builder: on/off choices apply to test runs only. Saved presets keep the numeric thresholds, not the on/off choices.
-- Market numbers come from `/api/v1/market/quotes`. They are SAMPLE until a Kite session is active, then they switch to Kite quotes. The Kite quote endpoint is unverified. If it fails, the page falls back to SAMPLE and shows the reason.
-
-## Pages (frontend)
+## Pages
 | Page | What it does |
 |---|---|
-| Dashboard | System status, paper account summary, push-channel status |
-| Scanner | Runs EMA Momentum Pro over the sample instruments |
-| Strategy | Read-only view of the strategy parameters and condition flags |
-| Chart | Candlestick chart (1/5/15 min) of SAMPLE bars, shown in IST |
-| Backtest | Runs a single-symbol backtest; shows metrics, warnings, trades |
-| Paper Trading | Paper account, orders, positions, closed trades; scan and emergency stop |
-| Connection | Admin token (memory only), Kite login URL and session exchange |
-| Watchlists | Create and edit up to 20 in-memory watchlists (admin) |
-| Risk | Read-only view of the paper risk limits and current state |
-| Audit | Admin action log; never records tokens or request bodies (admin) |
-| Technical | Latest indicator values (EMA, RSI, MACD, ADX, ATR, VWAP, Bollinger) for a symbol |
-| Multi-TF | Trend bias on 1, 5 and 15 minute bars and whether they agree |
-| Data Monitor | Candle quality per symbol: dropped rows, duplicates, strategy readiness |
-| Live Trading | Safety gates only. No order button exists |
-| Portfolio | Paper equity, cash and positions at entry price |
-| Overview | Market overview of the sample instruments: last price, change, volume |
-| Scanner Builder | Set each condition to mandatory, optional or off, and tune thresholds; then run the scan |
-| Journal | Paper trades with notes (admin to save; in memory) |
-| Reports | Backtest history with CSV export of trades |
-| Settings | Read-only view of app, strategy defaults and risk limits; no secrets shown |
-| Library | Built-in strategy plus saved parameter presets (admin to save; in memory) |
-| Strategy Lab | Grid sweep of up to 9 combinations, ranked by out-of-sample result, with an overfitting warning (admin) |
-| Alerts | Price and scanner-BUY rules, checked on demand; in-app notifications and optional webhook (admin to change) |
-| Analyst | Rule-based plain-English summary of trend, RSI and scanner state. Labelled "Not AI" |
+| Alerts | Daily scan of NIFTY 100 / Midcap 150 / Smallcap 250. Tabs: EMA trend (strategy 7), MACD pullback (strategy 8), STRONG, BUY ALL, their sell and exit tabs, Supertrend and Donchian strategies. Recent signals only (last 2 daily candles). |
+| Charts | Daily candles with EMA 9/21, MACD and RSI, buy and sell markers with names, Donchian and Supertrend overlays |
+| Analysis | Technical view of one stock and long-term picks by weekly trend |
+| Strategies | The 8 engine strategies: parameters, price-history loading, backtests (with in-sample/out-of-sample, walk-forward and sensitivity), side-by-side comparison, CSV export |
+| Paper | Paper books, positions, pending orders, P&L, journal, "Run today", backup and restore |
+| Settings | Admin token, Kite login, NSE list downloads |
 
-All 24 spec pages now exist in some form. The AI Market Analyst is rule-based, not an AI model. Alerts can go to a webhook only: there is no email, SMS or push delivery. Settings is read-only. Also not built: the live Kite historical data loader.
+## Strategy engine
 
-## Backend features
-- Config validation; production refuses to start without `ADMIN_TOKEN`, `ENCRYPTION_KEY`, `CORS_ORIGINS`, `FRONTEND_URL`
-- Indicators: SMA, EMA, RSI (Wilder), MACD, ATR, ADX, Bollinger, VWAP (resets per IST day), crossovers
-- Candle sanitising, NSE session filter (09:15–15:30 IST, Mon–Fri), aggregation to 5/15 min
-- Strategy EMA Momentum Pro with per-condition enable/mandatory flags
-- Pre-trade risk gate: positions, daily loss, trades per day, order size, per-stock exposure, emergency stop
-- Backtester: next-open fills, slippage, stop-first intrabar rule, costs model, metrics with stated definitions, optional out-of-sample split by IST session (stability check only)
-- Audit log of admin actions (bounded, in memory) and a risk-limits endpoint
-- Paper engine (in memory): pending → filled orders, duplicate-signal protection, emergency flatten
-- Kite login, session exchange (token encrypted in memory), status, logout
-- Kite historical loader (opt-in, UNVERIFIED): NSE equity instrument list and chunked historical candles. Charts and scans stay on SAMPLE unless you call the Kite endpoints.
-- Alert delivery by webhook (optional `ALERT_WEBHOOK_URL`, https required in production). Each notification records DELIVERED, FAILED or NOT_CONFIGURED.
-- Admin endpoints require `X-Admin-Token`; they return 503 when `ADMIN_TOKEN` is not set
-- Rate limiting, helmet, JSON-only errors without stack traces
-- WebSocket `/ws`: origin check, heartbeat, backpressure, paper status every 5 s
+Each strategy is a plugin that returns signals. The signals go through one risk manager into either
+the backtester or the paper executor; both use the same daily step (`src/engine/book.ts`), so a strategy
+runs unchanged in both.
+
+**Timing (no look-ahead):** signals are made at the close of day T from data up to T, and fill at the
+open of day T+1 with slippage. Stops are checked before targets within a day, and a gap through a stop
+fills at the open. A test cuts history at a day and checks that every strategy's signals up to that
+day match the uncut run (`tests/engine-backtest.test.ts`).
+
+**Strategies** (numbered as in the brief):
+1. Momentum 30 (monthly) · 2. Quality-Value (quarterly) · 3. Dual-momentum rotation (monthly) ·
+4. Trend-template breakout (daily) · 5. RSI-2 pullback (daily) · 6. Post-earnings drift (daily) ·
+7. EMA 9/21 trend cross (daily, EMA tab) · 8. MACD trend pullback (daily, MACD tab).
+
+**Risk manager** (`src/engine/risk.ts`): position size = equity × risk per trade ÷ stop distance (1% and
+2 ATR by default), capped by position size and cash; at most 25% of equity in one sector (ETFs exempt);
+a maximum number of open swing positions per book; exposure halved when NIFTY 50 is below its
+200-day average; and a kill switch that pauses a strategy when its paper drawdown exceeds 1.5 × its
+backtest maximum drawdown.
+
+**Costs** (`backend/config/engine.json`): Zerodha equity-delivery rates (zero brokerage, STT 0.1% each
+side, NSE 0.00307%, SEBI ₹10/crore, stamp 0.015% on buys, GST 18%, DP ₹15.34 per stock sold) plus
+10 bps slippage. Checked on zerodha.com/charges in December 2026; re-check them before relying on results.
+
+**Books:** strategies that share capital and limits run in one book. Strategies 7 and 8 share one book
+(`paper.books` in `engine.json`), so they share cash, the position limit and the sector cap.
+
+### Adding a strategy
+1. Create `backend/src/engine/strategies/my-strategy.ts`.
+   - For a stock-by-stock rule, use `swingStrategy(base, rules)` and write `prepareSymbol` (indicators,
+     which must only use bars up to each index), `candidates`, `entry` (returns the reason, stop, optional
+     target and holding limit) and `exit`.
+   - For a ranked list held at target weights, write a `StrategyDef` with `kind: "portfolio"`, an
+     `isRebalanceDay` and a `generateSignals` that returns `BUY` signals with `targetWeight`.
+2. Give every parameter a default in `defaults`, list text choices in `choices`, and add named variants
+   to `scenarios` (they feed the sensitivity report and walk-forward).
+3. Register it in `backend/src/engine/strategies/index.ts`.
+4. Add tests with small synthetic data. The no-look-ahead test in `tests/engine-backtest.test.ts` picks up
+   every registered strategy automatically.
+5. Optional: change its parameters in `engine.json` under `strategies.<id>`, or add it to a paper book.
+
+## Data
+- **Prices:** Kite daily history, loaded on the Strategies page (up to 11 years, rate-limited to about
+  3 requests a second, with retries). Kite adjusts daily history for splits and bonuses; one-day moves
+  over 25% are flagged as possible missed adjustments.
+- **Your files:** see `backend/data/README.md` for dated index membership, fundamentals and results dates.
 
 ## Tests
-- Backend: 97 tests (`cd backend && npm test`) covering indicators, candles, costs, strategy look-ahead, risk gate, backtest and metrics, API security (admin guard, live-trading 403, validation), and paper-trading safety
-- Frontend: 18 tests (`cd frontend && npm test`) covering formatting, API client errors and token handling, app shell, and the Risk, Audit, Watchlist, Live Trading, Scanner Builder, Journal, Lab and Alerts pages
-- Typecheck and build for both (`npm run typecheck`, `npm run build`)
+```bash
+cd backend && npm test      # engine, strategies, risk, costs, scanner, API
+cd frontend && npm test
+```
 
 ## Run locally
 ```bash
 cp .env.example backend/.env         # fill ADMIN_TOKEN (16+ chars) and ENCRYPTION_KEY (32+ chars)
 cd backend && npm install && npm run dev
 # another terminal
-cd frontend && npm install && npm run dev   # http://localhost:5173, proxies /api to :5000
+cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
 ## Deploy on Render (free)
-1. Push this folder to a GitHub repo.
-2. In Render, create a Blueprint from `render.yaml`. It creates two services.
-3. Backend env vars: `CORS_ORIGINS` and `FRONTEND_URL` (the frontend's exact origin), `ADMIN_TOKEN`, `ENCRYPTION_KEY`, and optionally the Kite values.
-4. Frontend env var: `VITE_API_URL` = the backend URL. Set it before the first build.
-5. Optional: `ALERT_WEBHOOK_URL` on the backend to receive alerts at an https endpoint you control.
+1. Push to GitHub. Render redeploys both services from `render.yaml`.
+2. Backend env vars: `CORS_ORIGINS`, `FRONTEND_URL`, `ADMIN_TOKEN`, `ENCRYPTION_KEY`, `KITE_API_KEY`, `KITE_API_SECRET`, `KITE_REDIRECT_URL`.
+3. Frontend env var: `VITE_API_URL` = the backend URL.
 
 ## Limitations
-- **No real market data.** Backtests and scans use SAMPLE data. Results say nothing about real NSE performance.
-- **Kite historical data is unverified.** The endpoints, auth header, instrument CSV and candle format were written from memory of the public docs. The first real call may fail. Pure parsing is tested with fixtures; network calls are not.
-- **Analyst is not AI.** It turns indicator values into fixed sentences. It cannot reason about news, fundamentals or anything outside the indicators.
-- **Webhook is the only alert channel.** Email, SMS and push are not implemented.
-- **No live trading.** `POST /api/v1/live/orders` returns 403 by design.
-- **No database.** Watchlists, backtests, paper positions and the Kite token reset on restart or redeploy.
-- **Free-plan sleep.** Render free services sleep when idle; the first request can take a while.
-- **Kite is unverified.** The login URL, session endpoint and SHA-256 checksum come from public docs as remembered and were not checked live. Kite tokens expire daily; expiry is not detected automatically yet.
-- **Costs are assumptions.** Rates in `backend/src/domain/costs.ts` must be checked against your broker's schedule.
-- **Strategy is unvalidated.** Nothing here shows the strategy has an edge. Use the backtest for learning, not as a recommendation.
-- **Shared types** are duplicated in `frontend/src/types.ts`, not in a separate shared package.
-- **Walk-forward** is a single out-of-sample split with no parameter re-optimisation. It is not full walk-forward testing.
-
-## Ten strategies (research only)
-
-Strategy Library lists ten common rule sets: EMA 20/50 crossover, RSI oversold bounce, MACD signal crossover, Bollinger lower-band bounce, opening range breakout (intraday), RSI momentum, Supertrend, breakout hunter, pullback in an uptrend, and volume breakout. The **Compare** button runs each one on SAMPLE data (`POST /api/v1/strategies/compare`, admin token required) and ranks them by out-of-sample net profit (last 30% of sessions).
-
-- No strategy is guaranteed to make a profit. The ranking uses generated sample data, so it is not evidence of how a strategy would do on NSE prices.
-- Costs, slippage and fills are simplified assumptions. Results are for learning how each rule behaves.
-
-## Database
-
-No database is required. State (paper account, alerts, journal notes, audit log) is held in memory and is lost when the backend restarts, which is accepted for this version. Render's free tier does not host a database for this app as configured. If persistence is needed later, a free external Postgres (for example Neon or Supabase free tier) would be the option to add.
+- **No database (free plan).** Price history, backtest results, parameter edits, paper books and the Kite
+  login are in memory and are lost when the server restarts or sleeps (after 15 idle minutes). The Paper
+  page keeps a backup in your browser and offers download and restore.
+- **Daily Kite login.** Zerodha requires a manual login each day, so paper runs work only on days you log in.
+- **Survivorship bias** until you supply dated index membership.
+- **Quality-Value and post-earnings drift** need your fundamentals and results files.
+- **Dual momentum** uses a cash rate you set (default 6.5%) instead of a liquid ETF's price, because
+  liquid ETFs such as LIQUIDBEES pay their return as units, so their price stays flat.
+- **No live trading** by design.
+- Past results do not predict future returns. Nothing here is investment advice.
