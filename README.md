@@ -1,96 +1,78 @@
 # StockPilot AI
 
-A personal alerts and backtesting app for NSE stocks: Zerodha Kite Connect for market data,
-a TypeScript backend and a React frontend, deployed on Render.
+A personal alerts and backtesting app for NSE cash-equity stocks (holding about 1 week to 6 months):
+Zerodha Kite Connect for daily candles, a TypeScript backend and a React frontend, deployed on Render.
 
 **Alerts and backtests only.** Nothing in this app can place, modify or cancel an order. You read the
-signals here and trade in your broker app.
+signals here and trade in your broker app. No options, futures or intraday trading.
 
 ## How you use it
-1. Each trading day, log in to Kite on the Settings page (Zerodha ends every session at 6 am).
-2. After the close, press **Scan now** on Signals. The scan checks NIFTY 100, Midcap 150 and Smallcap 250
-   with every strategy and lists the fresh buy and sell signals (last 2 daily candles), each with entry,
-   stop and targets, plus the trades each strategy would still be holding and the monthly lists.
-3. Once, and again every few months: load 11 years of history and **rank the strategies** on the
-   Backtest page. Signals from the top-ranked strategies are then listed first.
+1. Each trading day, log in to Kite on the Settings page (Zerodha ends every session around 6 am).
+2. After the close, press **Scan now** on the Dashboard or Signals page. The three strategies are run
+   together over NIFTY 100, Midcap 150 and Smallcap 250 (switch lists on or off in Settings), and the app
+   lists fresh BUY, EXIT and WATCH signals from the last 2 completed daily candles, each with entry, stop,
+   targets, suggested quantity, capital, maximum loss, reward to risk, score, and the conditions that
+   passed or failed.
+3. Once, and again every few months: load 11 years of history on the Backtest page, then **Compare all
+   three** to see how each held up out of sample.
+
+## The three strategies
+| # | Strategy | Holding | Entry | Exit |
+|---|---|---|---|---|
+| 1 | Multi-factor momentum (monthly portfolio) | 1 to 6 months | Close above the 50 and 200-day SMAs, 50 above 200, 200 rising, stronger than NIFTY 50, positive momentum, enough liquidity; ranked by a composite of 6 and 12-month momentum (last month left out), relative strength, volatility-adjusted momentum and trend strength (plus an optional point-in-time fundamentals score). The top 25 are held at equal weight. | Rank outside the top 40, momentum turns negative, a close below the 50-day SMA, or the 20% trailing stop. |
+| 2 | Trend template breakout | 1 to 3 months | Close above the 50, 150 and 200-day SMAs (50 > 150 > 200, 200 rising), within 25% of the 52-week high, relative strength in the top 30%, then a close above the previous 20-day high on 1.5× the 50-day volume. Optional confirmations: ADX, RSI 55 to 75, MACD histogram, sector strength. | Stop 2 ATR below entry (trades needing more than 8% are rejected, or capped if you choose), a close below the 20-day SMA, a broken trend, an optional trailing stop, or about 3 months. |
+| 3 | EMA trend pullback | 1 week to 3 months | Weekly close above a rising weekly 20 EMA (complete weeks only), daily 20 EMA above a rising 50 EMA, close above the 200-day SMA, RSI above 50; then a 9/21 EMA bullish crossover (RSI 50 to 70, volume above average) or a pullback to the 20 EMA that closes back above it on a bullish reversal candle. | Stop: the higher of 2 ATR and the last confirmed swing low (max 8% risk). Half at 2R (stop to breakeven), the rest at 3R or a trailing stop. Also the 9 EMA falling below the 21 EMA, a close below the 50 EMA with a falling 20 EMA, or a bearish weekly trend. |
+
+Every parameter is editable on the Settings or Backtest page, and each strategy can be switched off.
+
+**One engine.** Alerts, chart markers, stock pages, backtests and CSV exports all run the same strategy
+code (`backend/src/engine`). Signals are made at the close of day T from data up to T and fill at the open
+of T+1 with slippage. When one candle touches both the stop and a target, the stop is taken; a gap
+through the stop fills at the open. A test cuts history at a day and checks that every strategy's
+signals up to that day are unchanged.
+
+**Risk rules** (shared): risk amount = strategy capital × 1%, quantity = floor(risk ÷ (entry − stop)); at
+most 20% of capital in one stock and 25% in one sector; at most 10 open positions across all three
+strategies (momentum holdings included, so by default momentum holds its 10 best-ranked stocks; raise the
+limit in Settings for the full 25); new positions at half size when NIFTY 50 is below its 200-day SMA
+(holdings are never sold because of that filter); one strategy at a time per stock. When the strategies run
+together the capital is split 50% / 25% / 25% (editable).
+
+**Costs** (editable): Zerodha equity delivery: no brokerage, STT 0.1% on buy and sell, exchange 0.00307%,
+SEBI ₹10 per crore, stamp 0.015% on buys, GST 18% on brokerage and fees only, DP ₹15.34 per stock sold, and
+0.1% slippage per side. Checked in December 2026; re-check before relying on results.
+
+**Backtests**: up to 10 years after a year of warm-up; 70% in-sample and 30% out-of-sample, walk-forward,
+settings sensitivity, comparison of the three (ranked by out-of-sample Sharpe at a 6.5% risk-free rate; at
+least 20 trades and 3 years), NIFTY 50 as the benchmark, yearly and monthly returns, gross and net
+returns, and every trade with its stop, targets, charges and exit reason. CSV export of trades, account
+value and returns.
+
+## Pages
+| Page | What it shows |
+|---|---|
+| Dashboard | Market status, Kite status, alert counts, latest alerts, the three strategies, top-ranked stocks, the simulated portfolio and its sector exposure |
+| Signals | All, buy, exit and watch signals with filters for strategy, stock list, date and symbol, sorting by score or relative strength, the reasons behind each signal, CSV export, browser notifications |
+| Charts | Daily or weekly candles, volume, EMA 9/20/21/50, SMA 20/50/150/200, RSI, MACD, ADX, ATR (each strategy's own indicators by default), buy and exit markers, entry, stop and target lines |
+| Backtest | Price history, comparison and ranking, and a backtest form: strategy (or all three together), lists, capital, period, settings |
+| Stocks | NIFTY 100, Midcap 150 and Smallcap 250 with trend, relative strength, momentum rank and each strategy's status; a page per stock with every strategy's conditions, momentum numbers, weekly trend and fundamentals |
+| Settings | Kite, admin token, capital and risk, market filter, strategies and capital split, stock lists, costs, data files, settings export and import |
 
 ## Layout
 ```
 backend/            Express + TypeScript API
-  config/engine.json  the single config for strategies, risk limits, trading costs, scan and ranking
-  data/               your CSV files (index history, fundamentals, results dates) and templates
-  src/engine/         indicators, costs, risk, the 12 strategies, backtester, scan, ranking, stock reports
-  src/data/           Kite daily history and index quotes
+  config/engine.json  defaults for every rate, limit and parameter (the Settings page overrides them in memory)
+  data/               your CSV files (dated index members, fundamentals) and templates
+  src/engine/         indicators, costs, risk, book (daily step), the three strategies, scan, backtests, ranking
+  src/data/           Kite daily candles and index quotes
   src/broker/         Kite login and the encrypted session backup
 frontend/           React + Vite + Tailwind app
 render.yaml         Render Blueprint: backend web service + frontend static site (free plans)
 ```
 
-## Pages
-| Page | What it does |
-|---|---|
-| Signals | Market trend line (NIFTY 50 against its 200-day average), scan, buy and sell signals laid out as order slips with a stop–entry–target ladder, open holdings with their current stop, monthly picks, browser notifications |
-| Charts | Daily candles with EMA 9/21/200, Supertrend and Donchian overlays, MACD and RSI panes, and buy and sell markers labelled by strategy (the same signals as the scan) |
-| Backtest | Price history loading, the strategy ranking, and each strategy's rules, settings and backtest: metrics, account value, drawdown, in-sample/out-of-sample split, walk-forward, sensitivity, trades and CSV export |
-| Stocks | One stock's report (daily checks, weekly trend for long-term holding, fundamentals from your file, what each strategy says now) and the strongest weekly trends from the last scan |
-| Settings | Kite login, admin token, NSE list downloads, your data files, cost and risk rules |
-
-## Strategies
-One engine runs every strategy, so the scan, the chart markers and the backtests give the same answer.
-
-| # | Strategy | Kind |
-|---|---|---|
-| 1 | Momentum 30 | Monthly list |
-| 2 | Quality-Value (needs your fundamentals file) | Quarterly list |
-| 3 | Dual-momentum rotation (NIFTYBEES, GOLDBEES, cash) | Monthly list |
-| 4 | Trend-template breakout | Daily signals |
-| 5 | RSI-2 pullback | Daily signals |
-| 6 | Post-earnings drift (needs your results file) | Daily signals |
-| 7 | EMA 9/21 trend cross | Daily signals |
-| 8 | MACD trend pullback | Daily signals |
-| 9 | STRONG: EMA + MACD crosses together in an uptrend | Daily signals |
-| 10 | BUY ALL: EMA, MACD, RSI and STRONG all recent | Daily signals |
-| 11 | RSI + ADX + Supertrend (half at 2R, rest at 3R or the trailing Supertrend) | Daily signals |
-| 12 | Donchian 20-day breakout (2R and 3R targets, 2 ATR trailing stop) | Daily signals |
-
-**Timing (no look-ahead):** signals are made at the close of day T from data up to T and fill at the open
-of day T+1 with slippage. Stops are checked before targets within a day, and a gap through a stop fills at
-the open. A test cuts history at a day and checks every strategy's signals up to that day match the uncut run.
-
-**Ranking:** each strategy is backtested over 10 years and ranked by the Sharpe ratio of the last 30% of the
-period, after costs. A strategy needs at least 20 closed trades and 3 years to be ranked; the top 3 that made
-money out of sample are marked. The settings are in `engine.json` under `ranking`.
-
-**Risk rules** (`src/engine/risk.ts`): position size = equity × 1% ÷ stop distance (2 ATR by default),
-capped at 20% of equity; at most 25% in one sector (ETFs exempt); at most 10 open swing trades; size halved
-when NIFTY 50 is below its 200-day average.
-
-**Costs** (`backend/config/engine.json`): Zerodha equity-delivery rates (zero brokerage, STT 0.1% each side,
-NSE 0.00307%, SEBI ₹10/crore, stamp 0.015% on buys, GST 18%, DP ₹15.34 per stock sold) plus 10 bps slippage.
-Checked on zerodha.com/charges in December 2026; re-check them before relying on results.
-
-### Adding a strategy
-1. Create `backend/src/engine/strategies/my-strategy.ts`.
-   - For a stock-by-stock rule, use `swingStrategy(base, rules)` and write `prepareSymbol` (indicators, which
-     must only use bars up to each index), `candidates`, `entry` (reason, stop, optional targets and holding
-     limit), `exit`, and optionally `trail` to raise the stop.
-   - For a ranked list held at target weights, write a `StrategyDef` with `kind: "portfolio"`, an
-     `isRebalanceDay` and a `generateSignals` that returns `BUY` signals with `targetWeight`.
-2. Give every parameter a default in `defaults`, list text choices in `choices`, and add named variants to
-   `scenarios` (they feed the sensitivity report and walk-forward).
-3. Register it in `backend/src/engine/strategies/index.ts`. It then appears in the scan, charts, backtests and
-   the ranking.
-4. Add tests with small synthetic data. The no-look-ahead test picks up every registered strategy.
-
-## Data
-- **Prices:** Kite daily history. A scan keeps about 1.6 years; backtests need 11 years, loaded on the
-  Backtest page (rate-limited to about 3 requests a second, with retries). One-day moves over 25% are
-  flagged in Settings as possible missed split adjustments.
-- **Your files:** see `backend/data/README.md` for dated index membership, fundamentals and results dates.
-
 ## Tests
 ```bash
-cd backend && npm test      # engine, strategies, scan, ranking, Kite, API
+cd backend && npm test      # indicators, costs, risk, book, the three strategies, no look-ahead, scan, API
 cd frontend && npm test
 ```
 
@@ -105,14 +87,18 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 ## Deploy on Render (free)
 1. Push to GitHub. Render redeploys both services from `render.yaml`.
 2. Backend env vars: `CORS_ORIGINS`, `FRONTEND_URL`, `ADMIN_TOKEN`, `ENCRYPTION_KEY`, `KITE_API_KEY`, `KITE_API_SECRET`, `KITE_REDIRECT_URL`.
+   `ENCRYPTION_KEY` must stay the same across deploys: it encrypts the Kite session your browser keeps.
 3. Frontend env var: `VITE_API_URL` = the backend URL.
 
 ## Limitations
-- **No database (free plan).** Price history, scan and backtest results and settings edits are in memory and
-  are lost when the server restarts or sleeps (after 15 idle minutes). Your browser keeps an encrypted copy of
-  the day's Kite session and restores it after a restart, and keeps a copy of the latest ranking.
+- **No database (free plan).** Prices, scan and backtest results are in memory and are lost when the
+  server restarts or sleeps (after 15 idle minutes). Your browser keeps an encrypted copy of the day's
+  Kite session, your settings and the latest ranking, and puts them back after a restart; settings can also
+  be exported as a file. The first scan after a restart reloads about 2.3 years of prices.
 - **Daily Kite login.** Zerodha requires a manual login each day.
-- **Survivorship bias** until you supply dated index membership.
-- **Quality-Value and post-earnings drift** need your fundamentals and results files.
-- **Dual momentum** uses a cash rate you set (default 6.5%) instead of a liquid ETF's price.
+- **Survivorship bias** until you supply dated index membership (`backend/data/README.md`).
+- **Sector strength** is measured against an equal-weighted average of that sector's stocks in your lists,
+  not an official NSE sector index.
+- **Fundamentals** come only from your file; without published dates they are never used for signals or
+  backtests.
 - **No orders** by design. Past results do not predict future returns. Nothing here is investment advice.

@@ -1,14 +1,16 @@
 /**
  * Strategy plugin interface. A strategy reads the Dataset up to day d and returns signals for the
- * next open. The same code runs in backtests, paper trading and the alert tabs.
+ * next open. The same code runs the alerts, chart markers, stock pages and backtests.
  *
  * Two kinds:
- *  - portfolio: on rebalance days, target weights for the whole holding list (momentum, quality-value, dual momentum)
- *  - swing: per-stock entry and exit rules checked every day (all the others). These also produce the daily alerts.
+ *  - portfolio: on rebalance days, target weights for the whole holding list (multi-factor momentum),
+ *    plus optional daily exits between rebalances
+ *  - swing: per-stock entry and exit rules checked every day (trend breakout, EMA pullback)
  *
- * To add a strategy, see backend/README.md ("Adding a strategy").
+ * Every strategy can also explain itself for one stock: the conditions it checked, whether they
+ * passed, and whether the stock is a BUY or only worth watching.
  */
-import type { Bars, Dataset, Position, Signal, StopSpec, TargetSpec, UniverseId } from "./types.js";
+import type { Bars, Check, Dataset, Position, Signal, StopSpec, TargetSpec, UniverseId } from "./types.js";
 import { nextTradingDays, monthKey } from "./data/calendar.js";
 import { isoToDay } from "./data/bars.js";
 
@@ -44,6 +46,18 @@ export interface StrategyDef<P extends Params = Params> {
   prepare(data: Dataset, p: P): unknown;
   isRebalanceDay(ctx: StrategyCtx<P>): boolean;
   generateSignals(ctx: StrategyCtx<P>): Signal[];
+  /** Portfolio strategies: SELL signals for holdings on days between rebalances. */
+  dailyExits?(ctx: StrategyCtx<P>): Signal[];
+  /** The strategy's view of one stock at day d (for WATCH alerts, stock pages and explanations). */
+  explain?(ctx: StrategyCtx<P>, symbol: string): Evaluation | null;
+}
+
+/** What a strategy thinks of one stock today. */
+export interface Evaluation {
+  checks: Check[];
+  entry: EntryIntent | null; // all entry conditions pass
+  watch: string | null; // the setup is there but the entry is not (why), or a risk rule rejected it
+  score?: number;
 }
 
 /** Today's bar index for a symbol, or -1 when it did not trade today. */
@@ -92,6 +106,7 @@ export interface EntryIntent {
   maxEntryPrice?: number;
   tag?: string;
   rank?: number; // higher first when several stocks fire on the same day
+  checks?: Check[];
 }
 
 export interface SwingEnv<P extends Params> {
@@ -106,7 +121,8 @@ export interface SwingRules<P extends Params, S> {
   prepareSymbol(b: Bars, p: P): S;
   /** Optional market-wide data (e.g. NIFTY 50 trend), computed once. */
   prepareMarket?(data: Dataset, p: P): unknown;
-  entry(s: S, env: SwingEnv<P>, market: unknown): EntryIntent | null;
+  /** Every entry condition for one stock today, and the entry when they all pass. */
+  evaluate(s: S, env: SwingEnv<P>, market: unknown): Evaluation;
   exit(s: S, env: SwingEnv<P>, pos: Position, market: unknown): { reason: string; fraction?: number } | null;
   /** Optional trailing stop: a new stop level for an open position (it is only ever raised). */
   trail?(s: S, env: SwingEnv<P>, pos: Position, market: unknown): number | null;
@@ -151,16 +167,33 @@ export function swingStrategy<P extends Params, S>(
         const i = barToday(ctx.data, sym, ctx.d);
         const s = prep.perSymbol.get(sym);
         if (i < 0 || !s) continue;
-        const e = rules.entry(s, { ctx, b: ctx.data.bars.get(sym)!, i, symbol: sym }, prep.market);
-        if (e) entries.push({ symbol: sym, action: "BUY", reason: e.reason, stop: e.stop, target: e.target, maxHoldDays: e.maxHoldDays, maxEntryPrice: e.maxEntryPrice, tag: e.tag, rank: e.rank ?? 0 });
+        const e = rules.evaluate(s, { ctx, b: ctx.data.bars.get(sym)!, i, symbol: sym }, prep.market).entry;
+        if (e) entries.push({ symbol: sym, action: "BUY", reason: e.reason, stop: e.stop, target: e.target, maxHoldDays: e.maxHoldDays, maxEntryPrice: e.maxEntryPrice, tag: e.tag, rank: e.rank ?? 0, checks: e.checks, score: e.rank });
       }
       entries.sort((a, b) => b.rank - a.rank);
       return [...out, ...entries.map(({ rank: _r, ...sig }) => sig)];
     },
+    explain(ctx, symbol) {
+      const prep = ctx.prep as SwingPrep<S>;
+      const i = barToday(ctx.data, symbol, ctx.d);
+      const s = prep.perSymbol.get(symbol);
+      if (i < 0 || !s) return null;
+      return rules.evaluate(s, { ctx, b: ctx.data.bars.get(symbol)!, i, symbol }, prep.market);
+    },
   };
 }
 
-/** Members of several universes on a day, merged. */
+/** Builds an Evaluation from checks: required = every check that is not optional-and-off. */
+export function judge(checks: Check[], entry: () => EntryIntent, watchWhen: (checks: Check[]) => string | null): Evaluation {
+  const failed = checks.filter((c) => !c.pass);
+  if (!failed.length) {
+    const e = entry();
+    return { checks, entry: { ...e, checks }, watch: null, score: e.rank };
+  }
+  return { checks, entry: null, watch: watchWhen(checks) };
+}
+
+/** Members of several universes on a day, merged. "selected" is the lists switched on in Settings. */
 export function membersOf(ctx: StrategyCtx, ids: UniverseId[]): Set<string> {
   const s = new Set<string>();
   for (const id of ids) {

@@ -4,20 +4,12 @@
  */
 import type { EngineConfig } from "../config.js";
 import type { ParamValue, Params, StrategyDef } from "../strategy.js";
-import { emaTrendCross } from "./ema-trend-cross.js";
-import { macdTrendPullback } from "./macd-trend-pullback.js";
-import { dualMomentum, momentum30, qualityValue } from "./portfolio.js";
-import { postEarningsDrift, rsi2Pullback, trendTemplate } from "./swing.js";
-import { confluence, donchianBreakout, rsiAdxSupertrend, strongEmaMacd } from "./alert-strategies.js";
+import { multiFactorMomentum } from "./momentum.js";
+import { trendBreakout } from "./breakout.js";
+import { emaPullback } from "./ema-pullback.js";
 
-/**
- * 1 to 6 from the brief, 7 (EMA 9/21) and 8 (MACD pullback), then the app's earlier alert types:
- * 9 STRONG, 10 BUY ALL, 11 RSI + ADX + Supertrend, 12 Donchian breakout.
- */
-export const STRATEGIES: StrategyDef[] = [
-  momentum30, qualityValue, dualMomentum, trendTemplate, rsi2Pullback, postEarningsDrift, emaTrendCross, macdTrendPullback,
-  strongEmaMacd, confluence, rsiAdxSupertrend, donchianBreakout,
-].map((s) => s as unknown as StrategyDef);
+/** The three strategies: 1 multi-factor momentum, 2 trend template breakout, 3 EMA trend pullback. */
+export const STRATEGIES: StrategyDef[] = [multiFactorMomentum, trendBreakout, emaPullback].map((s) => s as unknown as StrategyDef);
 
 export function registerStrategy(def: StrategyDef): void {
   if (STRATEGIES.some((s) => s.id === def.id)) throw new Error(`Strategy ${def.id} is already registered`);

@@ -7,10 +7,11 @@ import { SHORT } from "../lib/strategies";
 const IST = 19_800;
 const toT = (ms: number) => (Math.floor(ms / 1000) + IST) as UTCTimestamp;
 
-export const COLORS = { up: "#2DB89D", down: "#E5574F", gold: "#F2B84B", blue: "#6E9BF5", violet: "#B49CF5", grey: "#5E6F8C", grid: "#1A2943", text: "#8B9BB4" };
+export const COLORS = { up: "#2DB89D", down: "#E5574F", gold: "#F2B84B", blue: "#6E9BF5", violet: "#B49CF5", cyan: "#4FC3D9", grey: "#5E6F8C", pale: "#C7D2E3", grid: "#1A2943", text: "#8B9BB4" };
 
 export interface Line { name: string; color: string; values: (number | null)[]; width?: 1 | 2; dashed?: boolean }
 export interface Pane { name: string; color: string; values: (number | null)[]; kind?: "line" | "hist" }
+export interface PriceLevel { price: number; color: string; title: string; dashed?: boolean }
 
 function useChart(height: number, draw: (chart: IChartApi) => void, deps: unknown[]) {
   const ref = useRef<HTMLDivElement>(null);
@@ -41,10 +42,10 @@ function addLine(chart: IChartApi, candles: Candle[], l: Line | Pane, width: 1 |
 }
 
 /**
- * Candles with overlay lines, volume, and strategy markers.
- * Buys sit under the candle (green arrow), sells over it (red arrow), labelled with each strategy's short name.
+ * Candles with overlay lines, volume, strategy markers and level lines.
+ * Buys sit under the candle (green arrow), exits over it (red arrow), labelled with the strategy's short name.
  */
-export function PriceChart({ candles, lines, markers = [], height = 420 }: { candles: Candle[]; lines: Line[]; markers?: ChartMarker[]; height?: number }) {
+export function PriceChart({ candles, lines, markers = [], levels = [], height = 420 }: { candles: Candle[]; lines: Line[]; markers?: ChartMarker[]; levels?: PriceLevel[]; height?: number }) {
   const ref = useChart(height, (chart) => {
     const cs = chart.addCandlestickSeries({ upColor: COLORS.up, downColor: COLORS.down, borderVisible: false, wickUpColor: COLORS.up, wickDownColor: COLORS.down });
     cs.setData(candles.map((c) => ({ time: toT(c.time), open: c.open, high: c.high, low: c.low, close: c.close })));
@@ -56,17 +57,18 @@ export function PriceChart({ candles, lines, markers = [], height = 420 }: { can
       return { time: toT(list[0].time), position: buy ? "belowBar" : "aboveBar", color: buy ? COLORS.up : COLORS.down, shape: buy ? "arrowUp" : "arrowDown", text: names.join(", ") };
     }).sort((a, b) => (a.time as number) - (b.time as number));
     cs.setMarkers(ms);
+    for (const lv of levels) cs.createPriceLine({ price: lv.price, color: lv.color, lineWidth: 1, lineStyle: lv.dashed ? 2 : 0, axisLabelVisible: true, title: lv.title });
     lines.forEach((l) => addLine(chart, candles, l, l.width ?? 2, l.dashed));
     const vol = chart.addHistogramSeries({ priceFormat: { type: "volume" }, priceScaleId: "vol", priceLineVisible: false, lastValueVisible: false });
     chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.84, bottom: 0 }, borderVisible: false });
     vol.setData(candles.map((c) => ({ time: toT(c.time), value: c.volume, color: c.close >= c.open ? "rgba(45,184,157,0.3)" : "rgba(229,87,79,0.3)" })));
-  }, [candles, lines, height, markers]);
+  }, [candles, lines, height, markers, levels]);
   if (!candles.length) return <div className="flex items-center justify-center text-sm text-muted" style={{ height }}>No candles yet.</div>;
   return <div ref={ref} className="w-full" style={{ height }} />;
 }
 
-/** A small panel under the price chart: MACD (histogram and lines) or RSI with level lines. */
-export function PaneChart({ candles, panes, levels = [], height = 140 }: { candles: Candle[]; panes: Pane[]; levels?: number[]; height?: number }) {
+/** A small panel under the price chart: MACD, RSI, ADX or ATR, with optional level lines. */
+export function PaneChart({ candles, panes, levels = [], height = 130 }: { candles: Candle[]; panes: Pane[]; levels?: number[]; height?: number }) {
   const ref = useChart(height, (chart) => {
     panes.forEach((p) => {
       if (p.kind === "hist") {

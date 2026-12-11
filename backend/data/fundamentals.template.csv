@@ -1,4 +1,4 @@
-symbol,published,fiscal_year,roe,debt_to_equity,operating_cash_flow,eps_ttm
-EXAMPLEA,2024-05-15,2024,18.2,0.35,1250,42.5
-EXAMPLEA,2023-05-12,2023,17.1,0.40,1100,38.0
-EXAMPLEA,2022-05-13,2022,16.4,0.42,980,33.1
+symbol,published,fiscal_year,roe,debt_to_equity,operating_cash_flow,eps_ttm,revenue,net_profit
+EXAMPLEA,2024-05-15,2024,18.2,0.35,1250,42.5,9800,1420
+EXAMPLEA,2023-05-12,2023,17.1,0.40,1100,38.0,8650,1270
+EXAMPLEA,2022-05-13,2022,16.4,0.42,980,33.1,7710,1105

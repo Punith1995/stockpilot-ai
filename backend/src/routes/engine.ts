@@ -1,6 +1,7 @@
 /**
- * Engine routes: strategies, price history, the daily scan (signals), backtests, the ranking,
- * charts and stock reports. Changes need the admin token; reads do not. No route places an order.
+ * Engine routes: strategies and settings, price history, the daily scan (signals), backtests, the
+ * ranking, charts, stock reports and CSV exports. Changes need the admin token; reads do not.
+ * No route places, changes or cancels an order.
  */
 import express, { Router } from "express";
 import { z } from "zod";
@@ -9,9 +10,10 @@ import { requireAdmin } from "./middleware.js";
 import type { BacktestResult, Engine } from "../engine/service.js";
 import { STRATEGIES } from "../engine/strategies/index.js";
 import { equityCsv, tradesCsv } from "../engine/backtest/run.js";
-import { DATA_FILES, type DataFileKind } from "../engine/data/reference.js";
+import { DATA_FILES } from "../engine/data/reference.js";
 import { dayToIso } from "../engine/data/bars.js";
-import type { Group } from "../signals/index-lists.js";
+import type { StrategyId } from "../engine/config.js";
+import type { ScanSignal } from "../engine/scan.js";
 import { AppError } from "../utils/errors.js";
 
 const idParam = z.string().regex(/^[a-z0-9-]{1,40}$/);
@@ -19,7 +21,12 @@ const symbolParam = z.string().regex(/^[A-Z0-9&-]{1,20}$/);
 const jobParam = z.string().regex(/^(backtest|compare)-\d{1,6}$/);
 const dateParam = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const paramValues = z.record(z.union([z.number(), z.string().max(200), z.boolean()]));
-const groupsParam = z.enum(["all", "large", "mid", "small"]);
+const groupList = z.array(z.enum(["large", "mid", "small"])).min(1).max(3);
+
+const csvCell = (v: unknown) => {
+  const s = v == null ? "" : String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
 
 export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }): Router {
   const r = Router();
@@ -27,22 +34,24 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
   const csvText = express.text({ type: ["text/*", "application/csv", "application/octet-stream"], limit: "8mb" });
   const nameOf = (id: string) => STRATEGIES.find((s) => s.id === id)?.name ?? id;
   const numberOf = (id: string) => STRATEGIES.findIndex((s) => s.id === id) + 1;
+  const tag = (symbol: string) => ({ name: engine.lists.nameOf(symbol), group: engine.lists.groupOf(symbol), sector: engine.lists.sectorOf(symbol) });
 
   const describe = (id: string) => {
     const def = engine.strategy(id);
     const rank = engine.compare?.rows.find((x) => x.id === id);
+    const ctl = engine.cfg.strategyControl[id as StrategyId];
     return {
       id: def.id, number: numberOf(id), name: def.name, summary: def.summary, kind: def.kind, rebalance: def.rebalance,
       params: engine.params(id), defaults: def.defaults, choices: def.choices ?? {}, edited: engine.edited(id),
-      scenarios: def.scenarios.map((s) => s.name), requires: def.requires,
+      scenarios: def.scenarios.map((s) => s.name), enabled: ctl?.enabled ?? true, capitalPct: ctl?.capitalPct ?? 100,
       rank: rank ? { rank: rank.rank, status: rank.status, score: rank.score, why: rank.why } : null,
     };
   };
 
-  // ------------------------------------------------------------------ strategies
+  // ------------------------------------------------------------------ strategies and settings
 
   r.get("/engine/strategies", (_req, res) => {
-    res.json({ items: STRATEGIES.map((s) => describe(s.id)), note: "Settings come from each strategy's defaults, then backend/config/engine.json, then your edits here (edits reset when the server restarts)." });
+    res.json({ items: STRATEGIES.map((s) => describe(s.id)), note: "Settings come from each strategy's defaults, then backend/config/engine.json, then your edits here (kept until the server restarts; export them from Settings)." });
   });
 
   r.put("/engine/strategies/:id/params", admin, (req, res, next) => {
@@ -58,8 +67,24 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
   });
 
   r.get("/engine/config", (_req, res) => {
-    const { costs, risk, backtest, data, capital, scan, ranking } = engine.cfg;
-    res.json({ capital, costs, risk, backtest, data, scan, ranking, note: "Edit backend/config/engine.json to change these, then redeploy." });
+    const { costs, risk, backtest, data, capital, scan, ranking, universes, strategyControl } = engine.cfg;
+    res.json({ capital, costs, risk, backtest, data, scan, ranking, universes, strategyControl, note: "engine.json with the changes made on the Settings page." });
+  });
+
+  r.get("/engine/settings", (_req, res) => res.json({ settings: engine.settings(), edited: engine.settingsEdited() }));
+
+  r.put("/engine/settings", admin, (req, res, next) => {
+    try { engine.applySettings(req.body ?? {}); res.json({ settings: engine.settings(), edited: engine.settingsEdited() }); } catch (e) { next(e); }
+  });
+
+  r.delete("/engine/settings", admin, (_req, res) => { engine.resetSettings(); res.json({ settings: engine.settings(), edited: false }); });
+
+  r.get("/engine/settings/export", (_req, res) => {
+    res.type("application/json").attachment(`stockpilot-settings-${new Date().toISOString().slice(0, 10)}.json`).send(JSON.stringify(engine.exportConfig(), null, 2));
+  });
+
+  r.post("/engine/settings/import", admin, (req, res, next) => {
+    try { engine.importConfig(req.body); res.json({ settings: engine.settings(), edited: engine.settingsEdited() }); } catch (e) { next(e); }
   });
 
   // ------------------------------------------------------------------ data
@@ -78,7 +103,7 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
   /** Upload one of your CSV files. Kept until restart; put it in backend/data to keep it. */
   r.post("/engine/data/files/:kind", admin, csvText, (req, res, next) => {
     try {
-      const kind = z.enum(["constituents", "fundamentals", "results"]).parse(req.params.kind) as DataFileKind;
+      const kind = z.enum(["constituents", "fundamentals"]).parse(req.params.kind);
       if (typeof req.body !== "string" || !req.body.trim()) throw new AppError(400, "EMPTY_FILE", "Send the CSV file as the request body (text/csv)");
       res.json({ ...engine.setReference(kind, req.body, "upload"), file: DATA_FILES[kind] });
     } catch (e) { next(e); }
@@ -86,30 +111,41 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
 
   // ------------------------------------------------------------------ scan and signals
 
-  r.post("/engine/scan", admin, (req, res, next) => {
-    try {
-      const g = groupsParam.parse(req.body?.group ?? "all");
-      const groups: Group[] = g === "all" ? ["large", "mid", "small"] : [g];
-      res.status(202).json(engine.startScan(groups));
-    } catch (e) { next(e); }
+  r.post("/engine/scan", admin, (_req, res, next) => {
+    try { res.status(202).json(engine.startScan()); } catch (e) { next(e); }
   });
+
+  /** Older signals go without their full checklist, to keep the response small (the CSV has everything). */
+  const publicSignal = (x: ScanSignal) => ({ ...x, checks: x.fresh ? x.checks : [], ...tag(x.symbol), date: dayToIso(x.day), strategyName: nameOf(x.strategyId), strategyNumber: numberOf(x.strategyId) });
 
   r.get("/engine/scan", (_req, res) => {
     const s = engine.scan;
-    const lists = engine.lists;
-    const tag = (symbol: string) => ({ group: lists.groupOf(symbol), sector: lists.sectorOf(symbol) });
     res.json({
       job: engine.scanJob,
       result: s && {
         finishedAt: s.finishedAt, groups: s.groups, lastDate: dayToIso(s.lastDay), lookback: s.lookback, regime: s.regime,
-        signals: s.signals.map((x) => ({ ...x, ...tag(x.symbol), date: dayToIso(x.day), strategyName: nameOf(x.strategyId), strategyNumber: numberOf(x.strategyId) })),
-        holdings: s.holdings.map((x) => ({ ...x, ...tag(x.symbol), entryDate: dayToIso(x.entryDay), strategyName: nameOf(x.strategyId), strategyNumber: numberOf(x.strategyId) })),
-        portfolios: s.portfolios.map((p) => ({ ...p, number: numberOf(p.strategyId), picks: p.picks.map((x) => ({ ...x, ...tag(x.symbol) })) })),
+        strategies: s.strategies.map((x) => ({ ...x, name: nameOf(x.id), number: numberOf(x.id) })),
+        signals: s.signals.map(publicSignal),
+        positions: s.positions.map((x) => ({ ...x, ...tag(x.symbol), entryDate: dayToIso(x.entryDay), strategyName: nameOf(x.strategyId) })),
+        exposure: s.exposure,
+        ranking: s.ranking.slice(0, 100).map((x) => ({ ...x, ...tag(x.symbol) })), rankingTotal: s.rankingTotal,
         stocks: s.stocks.map((x) => ({ ...x, ...tag(x.symbol) })),
         skipped: s.skipped.map((x) => ({ ...x, strategyName: nameOf(x.strategyId) })),
+        warnings: s.warnings,
       },
-      note: "Alerts only: place trades yourself in your broker app. A BUY means: buy at the next open, with the stop and targets shown.",
+      note: "Alerts only: place trades yourself in your broker app. A BUY means: buy at the next open, with the stop and targets shown. Quantities are suggestions from your capital and risk settings.",
     });
+  });
+
+  /** Every signal of the last scan (the replay window), as CSV. */
+  r.get("/engine/signals.csv", (_req, res, next) => {
+    try {
+      const s = engine.scan;
+      if (!s) throw new AppError(409, "NO_SCAN", "Run a scan first");
+      const head = ["date", "fresh", "type", "strategy", "symbol", "company", "close", "entry", "stop", "target_1", "target_2", "reward_risk", "qty", "capital", "max_loss", "score", "reason", "failed_conditions"];
+      const rows = s.signals.map((x) => [dayToIso(x.day), x.fresh, x.type, nameOf(x.strategyId), x.symbol, engine.lists.nameOf(x.symbol), x.close, x.levels?.entry, x.levels?.stop, x.levels?.target1, x.levels?.target2, x.levels?.rewardRisk, x.sizing?.qty, x.sizing?.capital, x.sizing?.maxLoss, x.score, x.reason, x.failed.map((c) => c.label).join("; ")].map(csvCell).join(","));
+      res.type("text/csv").attachment(`signals-${dayToIso(s.lastDay)}.csv`).send([head.join(","), ...rows].join("\n") + "\n");
+    } catch (e) { next(e); }
   });
 
   r.get("/engine/leaderboard", (_req, res) => {
@@ -119,7 +155,10 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
   // ------------------------------------------------------------------ charts and stock reports
 
   r.get("/engine/chart/:symbol", async (req, res, next) => {
-    try { res.json(await engine.chart(symbolParam.parse(req.params.symbol))); } catch (e) { next(e); }
+    try {
+      const tf = z.enum(["1D", "1W"]).parse(req.query.tf ?? "1D");
+      res.json(await engine.chart(symbolParam.parse(req.params.symbol), tf));
+    } catch (e) { next(e); }
   });
 
   r.get("/engine/stock/:symbol", async (req, res, next) => {
@@ -127,8 +166,9 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
       const out = await engine.stock(symbolParam.parse(req.params.symbol));
       res.json({
         ...out,
-        signals: out.signals.map((x) => ({ ...x, date: dayToIso(x.day), strategyName: nameOf(x.strategyId) })),
-        holdings: out.holdings.map((x) => ({ ...x, entryDate: dayToIso(x.entryDay), strategyName: nameOf(x.strategyId) })),
+        strategies: out.strategies.map((x) => ({ ...x, strategyName: nameOf(x.strategyId), number: numberOf(x.strategyId) })),
+        signals: out.signals.map(publicSignal),
+        positions: out.positions.map((x) => ({ ...x, entryDate: dayToIso(x.entryDay), strategyName: nameOf(x.strategyId) })),
       });
     } catch (e) { next(e); }
   });
@@ -138,10 +178,11 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
   r.post("/engine/backtests", admin, (req, res, next) => {
     try {
       const body = z.object({
-        strategies: z.array(idParam).min(1).max(12),
+        strategies: z.array(idParam).min(1).max(3),
         years: z.number().min(1).max(25).optional(),
         from: dateParam.optional(), to: dateParam.optional(),
         capital: z.number().min(10_000).max(1e10).optional(),
+        universes: groupList.optional(),
         params: z.record(paramValues).optional(),
         analyses: z.object({ split: z.boolean().optional(), walkForward: z.boolean().optional(), sensitivity: z.boolean().optional() }).optional(),
       }).parse(req.body ?? {});
@@ -178,7 +219,7 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
             from: dayToIso(result.run.fromDay), to: dayToIso(result.run.toDay),
             equity: eq.map((p) => { peak = Math.max(peak, p.equity); return { date: dayToIso(p.day), equity: p.equity, drawdownPct: Math.round(((peak - p.equity) / peak) * 1000) / 10 }; })
               .filter((_, k) => k % step === 0 || k === eq.length - 1),
-            trades: result.run.trades.slice(-500).map((t) => ({ ...t, entryDate: dayToIso(t.entryDay), exitDate: dayToIso(t.exitDay) })),
+            trades: result.run.trades.slice(-500).map((t) => ({ ...t, entryDate: dayToIso(t.entryDay), exitDate: dayToIso(t.exitDay), strategyName: nameOf(t.strategyId) })),
             tradeCount: result.run.trades.length,
             open: result.run.open.map((o) => ({ ...o, entryDate: dayToIso(o.entryDay) })),
             journal: result.run.journal.slice(-100).map((j) => ({ ...j, date: dayToIso(j.day) })),
@@ -199,6 +240,13 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
   });
   r.get("/engine/jobs/:id/trades.csv", (req, res, next) => {
     try { res.type("text/csv").attachment(`${req.params.id}-trades.csv`).send(tradesCsv(csvJob(req).run.trades)); } catch (e) { next(e); }
+  });
+  r.get("/engine/jobs/:id/returns.csv", (req, res, next) => {
+    try {
+      const run = csvJob(req).run;
+      const lines = ["period,return_pct,nifty50_pct", ...[...run.yearly, ...run.monthly].map((p) => [p.period, p.returnPct, p.benchmarkPct].map(csvCell).join(","))];
+      res.type("text/csv").attachment(`${req.params.id}-returns.csv`).send(lines.join("\n") + "\n");
+    } catch (e) { next(e); }
   });
 
   return r;
