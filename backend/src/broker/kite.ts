@@ -61,6 +61,8 @@ export class KiteService {
   /** An encrypted copy of the current session for the browser to keep, or null when not logged in. */
   backup(): { blob: string; expiresAt: string } | null {
     if (!this.encryptedToken || !this.tokenSetAt) return null;
+    // Without a fixed ENCRYPTION_KEY the key is random per process, so a backup could never be restored after a restart.
+    if (!this.env.ENCRYPTION_KEY) return null;
     const expiresAt = approxKiteExpiry(this.tokenSetAt);
     return { blob: encryptSecret(JSON.stringify({ t: decryptSecret(this.encryptedToken), at: this.tokenSetAt, key: this.env.KITE_API_KEY ?? "" })), expiresAt };
   }

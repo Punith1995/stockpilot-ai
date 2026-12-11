@@ -6,6 +6,7 @@
 import { adx, atr, ema, macd, rollingMax, rollingMin, rsi, supertrend } from "./indicators.js";
 import type { Bars, FundamentalRow, FundamentalsTable } from "./types.js";
 import { emptyBars, istDay } from "./data/bars.js";
+import { completeWeeks } from "./strategies/weekly.js";
 
 const r2 = (v: number) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
 
@@ -67,9 +68,11 @@ export interface LongTerm {
   weeklyRsi: number | null; weeklyAdx: number | null; techScore: number; max: number;
 }
 
-/** Weekly trend strength: uptrend, MACD, RSI 50 to 75, ADX 20+ with +DI leading, Supertrend. Past returns are not used. */
+/** Weekly trend strength on complete weeks: uptrend, MACD, RSI 50 to 75, ADX 20+ with +DI leading, Supertrend. Past returns are not used. */
 export function longTermMetrics(daily: Bars): LongTerm | null {
-  const w = weeklyBars(daily);
+  const weeks = completeWeeks(daily);
+  const w = emptyBars(daily.symbol, weeks.length);
+  weeks.forEach((x, k) => { w.day[k] = x.day; w.o[k] = x.o; w.h[k] = x.h; w.l[k] = x.l; w.c[k] = x.c; w.v[k] = x.v; });
   const i = w.length - 1;
   if (i < 30) return null;
   const e9 = ema(w.c, 9), e21 = ema(w.c, 21), m = macd(w.c), r = rsi(w.c, 14), dx = adx(w.h, w.l, w.c, 14), st = supertrend(w.h, w.l, w.c, 10, 3);
@@ -82,20 +85,27 @@ export function longTermMetrics(daily: Bars): LongTerm | null {
 
 export interface FundScore { score: number; max: number; known: number; label: string; asOf: number | null; checks: { label: string; pass: boolean | null }[] }
 
-/** Six checks from your fundamentals.csv rows (newest fiscal year first). */
+/** Growth of the newest fiscal year over the one before, in %. Null when either is missing or the base is not positive. */
+const growthPct = (cur: number | null, prev: number | null | undefined) => (cur != null && prev != null && prev > 0 ? (cur / prev - 1) * 100 : null);
+
+/**
+ * Seven checks from your fundamentals.csv rows known on the day (newest fiscal year first):
+ * revenue, profit and EPS growth 10%+, ROE 15%+, debt/equity 1 or less, positive operating cash flow,
+ * earnings yield 4%+ (P/E 25 or less). Unknown figures count as neither pass nor fail.
+ */
 export function fundamentalScore(rows: FundamentalRow[], price: number): FundScore | null {
   if (!rows.length) return null;
   const [cur, prev] = rows;
-  const growth = prev && cur.epsTtm != null && prev.epsTtm != null && prev.epsTtm > 0 ? (cur.epsTtm / prev.epsTtm - 1) * 100 : null;
-  const pe = cur.epsTtm != null && cur.epsTtm > 0 ? price / cur.epsTtm : null;
-  const roe3 = rows.slice(0, 3);
+  const ey = cur.epsTtm != null && price > 0 ? (cur.epsTtm / price) * 100 : null;
+  const rev = growthPct(cur.revenue, prev?.revenue), prof = growthPct(cur.netProfit, prev?.netProfit), eps = growthPct(cur.epsTtm, prev?.epsTtm);
   const checks = [
+    { label: "Revenue growth 10%+", pass: rev == null ? null : rev >= 10 },
+    { label: "Profit growth 10%+", pass: prof == null ? null : prof >= 10 },
+    { label: "EPS growth 10%+", pass: eps == null ? null : eps >= 10 },
     { label: "ROE 15% or more", pass: cur.roe == null ? null : cur.roe >= 15 },
-    { label: "ROE 15%+ in each of the last 3 years", pass: roe3.length < 3 || roe3.some((x) => x.roe == null) ? null : roe3.every((x) => x.roe! >= 15) },
     { label: "Debt/equity 1 or less", pass: cur.debtToEquity == null ? null : cur.debtToEquity <= 1 },
     { label: "Positive operating cash flow", pass: cur.operatingCashFlow == null ? null : cur.operatingCashFlow > 0 },
-    { label: "EPS growth 10%+", pass: growth == null ? null : growth >= 10 },
-    { label: "P/E between 0 and 40", pass: pe == null ? null : pe > 0 && pe <= 40 },
+    { label: "Earnings yield 4%+ (P/E 25 or less)", pass: ey == null ? null : ey >= 4 },
   ];
   const known = checks.filter((c) => c.pass != null).length;
   const score = checks.filter((c) => c.pass).length;

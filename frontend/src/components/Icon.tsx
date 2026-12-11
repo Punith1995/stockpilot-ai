@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 const PATHS: Record<string, ReactNode> = {
+  home: <><path d="M3 11 12 4l9 7" /><path d="M5 10v10h14V10" /><path d="M10 20v-6h4v6" /></>,
   signal: <><path d="M4 18 9 12l4 3 7-9" /><path d="M15 6h5v5" /></>,
   chart: <><path d="M5 4v16" /><rect x="3" y="8" width="4" height="7" rx="0.5" /><path d="M12 3v18" /><rect x="10" y="6" width="4" height="9" rx="0.5" /><path d="M19 7v12" /><rect x="17" y="10" width="4" height="6" rx="0.5" /></>,
   flask: <><path d="M9 3h6" /><path d="M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3" /><path d="M7.5 15h9" /></>,
@@ -12,6 +13,7 @@ const PATHS: Record<string, ReactNode> = {
   check: <><path d="M20 6 9 17l-5-5" /></>,
   x: <><path d="M18 6 6 18M6 6l12 12" /></>,
   chevron: <><path d="m6 9 6 6 6-6" /></>,
+  upload: <><path d="M12 21V9" /><path d="m7 14 5-5 5 5" /><path d="M5 3h14" /></>,
   plug: <><path d="M9 2v6M15 2v6" /><path d="M6 8h12v4a6 6 0 0 1-12 0z" /><path d="M12 18v4" /></>,
 };
 

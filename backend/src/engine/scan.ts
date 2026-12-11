@@ -1,174 +1,345 @@
 /**
- * The daily scan. Every swing strategy is replayed over the last year of daily bars with the same
- * Book the backtester uses, so an alert is exactly what the backtested strategy would have done:
- *  - BUY: an entry signal at one of the last `lookback` closes (buy at the next open).
- *  - SELL: a strategy exit at one of those closes, or a stop or target hit on one of those days.
- *  - HOLD: a trade the strategy would still have open, with its current stop and targets.
- * Portfolio strategies report their current picks. Alerts only: nothing here places an order.
+ * The daily scan. All enabled strategies are replayed together over the last year of completed
+ * daily candles in one Book, with the real risk limits (capital split, open-position limit, per-stock
+ * and sector caps, market filter): the same code the backtests use. From that replay:
+ *  - BUY: an entry signal at one of the last `lookback` closes (buy at the next open)
+ *  - EXIT: a strategy exit at one of those closes, or a stop or target hit on one of those days
+ *  - WATCH: a stock whose setup passes without the entry trigger, or an entry a risk rule rejected
+ *  - simulated open positions, exposure, the momentum ranking and a row per stock
+ * Each signal carries its levels, a suggested quantity, the conditions that passed and failed.
+ * Informational only: nothing here places an order.
  */
-import { Book, newBookState } from "./book.js";
+import { Book, newBookState, type SignalRecord, type StrategyInstance } from "./book.js";
 import type { EngineConfig } from "./config.js";
 import { readiness } from "./backtest/run.js";
-import { longTermMetrics, technicalSnapshot, fundamentalsFor, type FundScore, type LongTerm } from "./analysis.js";
 import { ema, sma } from "./indicators.js";
-import { regimeMultiplier, stopFor } from "./risk.js";
-import type { Params, StrategyCtx, StrategyDef } from "./strategy.js";
-import type { Dataset, Signal } from "./types.js";
+import { regimeMultiplier, stopFor, swingQty } from "./risk.js";
+import { barToday, type Evaluation, type StrategyCtx } from "./strategy.js";
+import { marketCtx, relStrength, ret } from "./strategies/market.js";
+import { momentumTable, type MomentumRow } from "./strategies/momentum.js";
+import type { Check, Dataset, Signal } from "./types.js";
 
-export interface Levels { entry: number; entryKind: "filled" | "estimate"; stop: number | null; target1: number | null; target2: number | null }
+export interface Levels {
+  entry: number; entryKind: "filled" | "estimate"; stop: number | null;
+  target1: number | null; target2: number | null; targetsKind: "strategy" | "reference" | "none";
+  riskPerShare: number | null; rewardRisk: number | null; // target 1 reward ÷ risk
+}
+
+export interface Sizing {
+  method: "risk" | "equal-weight";
+  qty: number; capital: number; maxLoss: number | null; riskPctOfCapital: number | null;
+  limitedBy: string | null;
+}
+
+export type SignalType = "BUY" | "EXIT" | "WATCH";
 
 export interface ScanSignal {
-  strategyId: string; symbol: string; action: "BUY" | "SELL";
-  day: number; barsAgo: number; reason: string; tag: string | null;
-  close: number; changePct: number | null; levels: Levels | null; note: string | null;
+  key: string; // strategy|symbol|day|type: one alert per stock, strategy, date and type
+  strategyId: string; symbol: string; type: SignalType;
+  day: number; barsAgo: number; fresh: boolean;
+  reason: string; tag: string | null; close: number; changePct: number | null;
+  levels: Levels | null; sizing: Sizing | null; score: number | null;
+  checks: Check[]; failed: Check[]; note: string | null; remainingQty: number | null;
 }
 
-export interface ScanHolding {
-  strategyId: string; symbol: string; tag: string | null; entryDay: number; entry: number;
-  stop: number | null; target1: number | null; target2: number | null; close: number; pnlPct: number; daysHeld: number;
+export interface SimPosition {
+  strategyId: string; symbol: string; tag: string | null; sector: string | null; entryDay: number; entry: number; qty: number;
+  stop: number | null; target1: number | null; target2: number | null; close: number; value: number; pnlPct: number; daysHeld: number;
 }
 
-export interface PortfolioPicks {
-  strategyId: string; name: string; rebalance: string; blocked: string | null; regimeMultiplier: number;
-  picks: { symbol: string; weight: number; reason: string }[];
+export interface Exposure {
+  capital: number; equity: number; invested: number; investedPct: number; cash: number;
+  openPositions: number; maxOpenPositions: number;
+  bySector: { sector: string; value: number; pct: number }[];
+  byStrategy: { strategyId: string; value: number; pct: number; capitalPct: number; positions: number }[];
 }
 
 export interface StockRow {
   symbol: string; close: number; changePct: number | null;
-  tech: { score: number; max: number; label: string } | null; long: LongTerm | null; fund: FundScore | null;
+  sma50: number | null; sma200: number | null; trend: "Uptrend" | "Downtrend" | "Sideways";
+  rsNifty: number | null; rsPercentile: number | null;
+  momentumRank: number | null; momentumScore: number | null;
+  strategies: { strategyId: string; status: "BUY" | "WATCH" | "HOLD" | "no"; passed: number; total: number }[];
 }
 
-export interface MarketRegime { close: number; changePct: number | null; ema200: number | null; sma200: number | null; aboveEma200: boolean; aboveSma200: boolean }
+export interface MarketRegime {
+  close: number; changePct: number | null; ema200: number | null; sma200: number | null; aboveEma200: boolean; aboveSma200: boolean;
+  maPeriod: number; ma: number | null; aboveMa: boolean; multiplier: number; filterEnabled: boolean;
+}
 
-/** Every signal of the replay window, per stock, for chart markers that match the alerts. */
 export interface MarkerRec { day: number; strategyId: string; action: "BUY" | "SELL"; reason: string }
 
 export interface ScanResult {
-  lastDay: number;
-  lookback: number;
-  regime: MarketRegime | null;
-  signals: ScanSignal[];
-  holdings: ScanHolding[];
-  portfolios: PortfolioPicks[];
-  stocks: StockRow[];
-  skipped: { strategyId: string; why: string }[];
+  lastDay: number; lookback: number; regime: MarketRegime | null;
+  strategies: { id: string; capitalShare: number }[];
+  signals: ScanSignal[]; positions: SimPosition[]; exposure: Exposure;
+  ranking: (MomentumRow & { rank: number })[]; rankingTotal: number;
+  stocks: StockRow[]; skipped: { strategyId: string; why: string }[]; warnings: string[];
   markers: Map<string, MarkerRec[]>;
+  /** Prepared indicators per strategy, kept for stock pages (not sent to the browser). */
+  preps: Map<string, unknown>;
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
+const n2 = (v: number | null | undefined) => (v != null && Number.isFinite(v) ? r2(v) : null);
+const EXIT_REASONS = ["stop", "breakeven stop", "target", "second target"];
+const MAX_WATCH = 30; // per strategy
 
-/** Levels for a BUY signal before it fills, using the signal close as the entry estimate. */
+/** Levels for a signal before it fills, with the signal close as the entry estimate. */
 export function estimateLevels(sig: Signal, close: number, defaultAtr: number): Levels {
   const stop = stopFor(sig.stop, close, defaultAtr);
-  const risk = stop != null ? close - stop : null;
+  const risk = stop != null && stop < close ? close - stop : null;
   const t = sig.target;
+  let target1: number | null = null, target2: number | null = null, kind: Levels["targetsKind"] = "none";
+  if (risk && t) { target1 = close + t.r * risk; target2 = t.secondR != null ? close + t.secondR * risk : null; kind = "strategy"; }
+  else if (risk && sig.targetWeight == null) { target1 = close + 2 * risk; target2 = close + 3 * risk; kind = "reference"; }
   return {
-    entry: r2(close), entryKind: "estimate", stop: stop != null ? r2(stop) : null,
-    target1: t && risk ? r2(close + t.r * risk) : null,
-    target2: t?.secondR != null && risk ? r2(close + t.secondR * risk) : null,
+    entry: r2(close), entryKind: "estimate", stop: n2(stop), target1: n2(target1), target2: n2(target2), targetsKind: kind,
+    riskPerShare: n2(risk), rewardRisk: risk && target1 != null ? r2((target1 - close) / risk) : null,
   };
 }
 
-/** Config for replaying signals: capacity and capital never limit which signals appear. */
-function unlimited(cfg: EngineConfig): EngineConfig {
-  return { ...cfg, risk: { ...cfg.risk, maxSwingPositions: 1_000_000, maxPositionPct: 100, maxSectorPct: 100 } };
-}
+export interface ScanInput { def: StrategyInstance["def"]; params: StrategyInstance["params"]; capitalShare: number }
 
-export function runScan(cfg: EngineConfig, data: Dataset, strategies: { def: StrategyDef; params: Params }[], symbolsForRows: string[]): ScanResult {
+export function runScan(cfg: EngineConfig, data: Dataset, strategies: ScanInput[], symbolsForRows: string[]): ScanResult {
   const lastD = data.days.length - 1;
   const lastDay = data.days[lastD];
   const lookback = cfg.scan.lookback;
-  const firstFresh = Math.max(0, lastD - lookback + 1);
   const fromD = Math.max(1, lastD - cfg.scan.holdWindowDays);
-  const closeAt = (sym: string, d: number) => { const b = data.bars.get(sym); const i = data.last.get(sym)?.[d] ?? -1; return b && i >= 0 ? b.c[i] : NaN; };
-  const changeAt = (sym: string) => {
-    const b = data.bars.get(sym);
-    return b && b.length > 1 ? r2((b.c[b.length - 1] / b.c[b.length - 2] - 1) * 100) : null;
-  };
+  const bar = (sym: string, d: number) => { const b = data.bars.get(sym); const i = data.last.get(sym)?.[d] ?? -1; return b && i >= 0 ? { b, i } : null; };
+  const closeAt = (sym: string, d: number) => { const x = bar(sym, d); return x ? x.b.c[x.i] : NaN; };
+  const changeAt = (sym: string, d: number) => { const x = bar(sym, d); return x && x.i > 0 ? r2((x.b.c[x.i] / x.b.c[x.i - 1] - 1) * 100) : null; };
+  const dOf = (day: number) => { let lo = 0, hi = data.days.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (data.days[m] <= day) lo = m; else hi = m - 1; } return lo; };
 
-  const signals: ScanSignal[] = [], holdings: ScanHolding[] = [], portfolios: PortfolioPicks[] = [];
   const skipped: { strategyId: string; why: string }[] = [];
-  const markers = new Map<string, MarkerRec[]>();
-  const mark = (sym: string, m: MarkerRec) => { const a = markers.get(sym); if (a) a.push(m); else markers.set(sym, [m]); };
-  const runCfg = unlimited(cfg);
-
-  for (const { def, params } of strategies) {
-    const ready = readiness(def, params, { ...data, fundamentals: data.fundamentals && { ...data.fundamentals, pointInTime: true } });
-    if (ready.blocked) { skipped.push({ strategyId: def.id, why: ready.blocked }); continue; }
-
-    if (def.kind === "portfolio") {
-      const ctx: StrategyCtx = { d: lastD, day: lastDay, data, params, prep: def.prepare(data, params), positions: [], bookSymbols: new Set(), holidays: cfg.data.holidays };
-      const picks = def.generateSignals(ctx).filter((s) => s.action === "BUY" && s.targetWeight != null);
-      const ii = data.indexLast[lastD];
-      const mult = ii >= 0 ? regimeMultiplier(cfg.risk, data.index.c[ii], sma(data.index.c, cfg.risk.regimeFilter.maPeriod)[ii], def.usesRegimeFilter(params)) : 1;
-      portfolios.push({ strategyId: def.id, name: def.name, rebalance: def.rebalance, blocked: null, regimeMultiplier: mult, picks: picks.map((s) => ({ symbol: s.symbol, weight: r2(s.targetWeight! * 100), reason: s.reason })) });
-      continue;
-    }
-
-    const book = new Book(runCfg, data, [{ def, params }], newBookState(`scan-${def.id}`, 1e12), { journalLimit: 20_000, recordSignals: true, holidays: cfg.data.holidays });
-    book.run(fromD, lastD);
-    const st = book.state;
-
-    for (const s of book.signals) if (s.action !== "STOP") mark(s.symbol, { day: s.day, strategyId: def.id, action: s.action, reason: s.reason });
-    for (const t of st.trades) if (["stop", "breakeven stop", "target", "second target"].includes(t.exitReason)) mark(t.symbol, { day: t.exitDay, strategyId: def.id, action: "SELL", reason: t.exitReason });
-    for (const s of book.signals) {
-      if (s.d < firstFresh || s.action === "STOP") continue;
-      const close = closeAt(s.symbol, s.d);
-      let levels: Levels | null = null, note: string | null = null;
-      if (s.action === "BUY") {
-        const pos = st.positions.find((p) => p.symbol === s.symbol && p.entryDay > s.day);
-        const exited = st.trades.find((t) => t.symbol === s.symbol && t.entryDay > s.day);
-        if (pos) levels = { entry: r2(pos.entryPrice), entryKind: "filled", stop: pos.stop != null ? r2(pos.stop) : null, target1: pos.target && !pos.target.done ? r2(pos.target.price) : null, target2: pos.target?.secondPrice != null ? r2(pos.target.secondPrice) : null };
-        else if (exited) { levels = estimateLevels(s.signal, close, cfg.risk.defaultStopAtr); note = `Bought at the next open and already sold (${exited.exitReason}).`; }
-        else {
-          levels = estimateLevels(s.signal, close, cfg.risk.defaultStopAtr);
-          const skip = st.journal.find((j) => j.kind === "SKIP" && j.symbol === s.symbol && j.day > s.day);
-          if (skip) note = skip.text;
-          else if (s.signal.maxEntryPrice != null) note = `Skip if it opens above ${s.signal.maxEntryPrice.toFixed(2)}.`;
-        }
-      }
-      signals.push({ strategyId: def.id, symbol: s.symbol, action: s.action, day: s.day, barsAgo: lastD - s.d, reason: s.reason, tag: s.tag, close: r2(close), changePct: changeAt(s.symbol), levels, note });
-    }
-    // stops and targets hit on the last `lookback` days are SELL alerts too
-    for (const t of st.trades) {
-      if (t.exitDay < data.days[firstFresh] || !["stop", "breakeven stop", "target", "second target"].includes(t.exitReason)) continue;
-      if (signals.some((x) => x.strategyId === def.id && x.symbol === t.symbol && x.action === "SELL" && x.day === t.exitDay)) continue;
-      const what = t.exitReason === "target" ? `first target reached at ${t.exitPrice}: sell part` : t.exitReason === "second target" ? `second target reached at ${t.exitPrice}: sell the rest` : `${t.exitReason} hit at ${t.exitPrice}`;
-      signals.push({ strategyId: def.id, symbol: t.symbol, action: "SELL", day: t.exitDay, barsAgo: lastD - data.days.indexOf(t.exitDay), reason: what, tag: t.tag, close: r2(closeAt(t.symbol, lastD)), changePct: changeAt(t.symbol), levels: null, note: null });
-    }
-    for (const p of st.positions) {
-      const close = closeAt(p.symbol, lastD);
-      holdings.push({
-        strategyId: def.id, symbol: p.symbol, tag: p.tag, entryDay: p.entryDay, entry: r2(p.entryPrice),
-        stop: p.stop != null ? r2(p.stop) : null, target1: p.target && !p.target.done ? r2(p.target.price) : null,
-        target2: p.target?.secondPrice != null ? r2(p.target.secondPrice) : null,
-        close: r2(close), pnlPct: r2((close / p.entryPrice - 1) * 100), daysHeld: lastD - data.days.indexOf(p.entryDay),
-      });
-    }
+  const warnings = new Set<string>();
+  const runnable: StrategyInstance[] = [];
+  for (const s of strategies) {
+    const ready = readiness(s.def, s.params, data);
+    ready.warnings.forEach((w) => warnings.add(w));
+    if (ready.blocked) { skipped.push({ strategyId: s.def.id, why: ready.blocked }); continue; }
+    runnable.push({ def: s.def, params: s.params, capitalShare: s.capitalShare });
   }
 
+  const book = new Book(cfg, data, runnable, newBookState("scan", cfg.capital), { journalLimit: 50_000, recordSignals: true, holidays: cfg.data.holidays });
+  book.run(fromD, lastD);
+  const st = book.state;
+  const equity = book.equityAt(lastD);
+
+  const ctxFor = (inst: StrategyInstance): StrategyCtx => ({
+    d: lastD, day: lastDay, data, params: inst.params, prep: book.preps.get(inst.def.id),
+    positions: st.positions.filter((p) => p.strategyId === inst.def.id),
+    bookSymbols: new Set(st.positions.map((p) => p.symbol)), holidays: cfg.data.holidays,
+  });
+
+  /** Suggested size for a not-yet-filled entry, against the simulated portfolio as it stands today. */
+  const sizeNow = (inst: StrategyInstance, sig: Signal, levels: Levels, regime: number): Sizing => {
+    const held = st.positions.find((p) => p.symbol === sig.symbol);
+    if (sig.targetWeight != null) {
+      const qty = Math.floor((sig.targetWeight * equity) / levels.entry);
+      return { method: "equal-weight", qty, capital: r2(qty * levels.entry), maxLoss: levels.stop != null ? r2(qty * (levels.entry - levels.stop)) : null, riskPctOfCapital: null, limitedBy: held ? "already held" : null };
+    }
+    let limitedBy: string | null = null, qty = 0;
+    if (held && held.strategyId !== inst.def.id) limitedBy = `already held by another strategy`;
+    else if (st.positions.length >= cfg.risk.maxOpenPositions) limitedBy = `${cfg.risk.maxOpenPositions} open positions already (the limit)`;
+    else if (levels.stop == null) limitedBy = "no stop";
+    else {
+      const sector = book.sector(sig.symbol);
+      const share = inst.capitalShare ?? 1;
+      const r = swingQty(cfg.risk, {
+        equity, cash: st.cash, fill: levels.entry, stop: levels.stop, regimeMultiplier: regime,
+        sectorValue: book.sectorExposure(sector, lastD), exemptFromSector: sector == null, estCostPct: 0.2,
+        ...(share < 1 ? { strategyCapital: equity * share, strategyInvested: book.investedBy(inst.def.id, lastD) } : {}),
+      });
+      qty = r.qty; limitedBy = r.limitedBy;
+    }
+    const maxLoss = levels.stop != null ? r2(qty * (levels.entry - levels.stop)) : null;
+    return { method: "risk", qty, capital: r2(qty * levels.entry), maxLoss, riskPctOfCapital: maxLoss != null ? r2((maxLoss / cfg.capital) * 100) : null, limitedBy };
+  };
+
+  const signals: ScanSignal[] = [];
+  const keys = new Set<string>();
+  const push = (x: Omit<ScanSignal, "key" | "fresh" | "failed"> & { failed?: Check[] }) => {
+    const key = `${x.strategyId}|${x.symbol}|${x.day}|${x.type}`;
+    if (keys.has(key)) return;
+    keys.add(key);
+    signals.push({ ...x, key, fresh: x.barsAgo < lookback, failed: x.failed ?? x.checks.filter((c) => !c.pass) });
+  };
+  const markers = new Map<string, MarkerRec[]>();
+  const mark = (sym: string, m: MarkerRec) => { const a = markers.get(sym); if (a) a.push(m); else markers.set(sym, [m]); };
+
+  // ---- BUY and EXIT from the replay
+  for (const s of book.signals as SignalRecord[]) {
+    if (s.action === "STOP") continue;
+    const inst = runnable.find((x) => x.def.id === s.strategyId)!;
+    const close = closeAt(s.symbol, s.d);
+    const barsAgo = lastD - s.d;
+    const checks = s.signal.checks ?? [];
+    if (s.action === "SELL") {
+      mark(s.symbol, { day: s.day, strategyId: s.strategyId, action: "SELL", reason: s.reason });
+      const done = st.trades.find((t) => t.strategyId === s.strategyId && t.symbol === s.symbol && t.exitDay > s.day);
+      const pos = st.positions.find((p) => p.strategyId === s.strategyId && p.symbol === s.symbol);
+      push({ strategyId: s.strategyId, symbol: s.symbol, type: "EXIT", day: s.day, barsAgo, reason: s.reason, tag: s.tag, close: r2(close), changePct: changeAt(s.symbol, s.d), levels: null, sizing: null, score: null, checks, failed: checks.filter((c) => !c.pass), note: done ? `Sold at the next open (${done.exitPrice}).` : pos ? "Sell at the next open." : null, remainingQty: done ? done.remainingQty : 0 });
+      continue;
+    }
+    mark(s.symbol, { day: s.day, strategyId: s.strategyId, action: "BUY", reason: s.reason });
+    const pos = st.positions.find((p) => p.strategyId === s.strategyId && p.symbol === s.symbol && p.entryDay > s.day);
+    const closed = st.trades.find((t) => t.strategyId === s.strategyId && t.symbol === s.symbol && t.entryDay > s.day);
+    let levels = estimateLevels(s.signal, close, cfg.risk.defaultStopAtr);
+    let sizing: Sizing | null = null, note: string | null = null, type: SignalType = "BUY";
+    let failed: Check[] | undefined;
+    if (pos) {
+      const risk = pos.riskPerShare ?? (levels.stop != null ? pos.entryPrice - levels.stop : null);
+      levels = {
+        ...levels, entry: r2(pos.entryPrice), entryKind: "filled", stop: n2(pos.stop),
+        ...(pos.target ? { target1: n2(pos.target.price), target2: n2(pos.target.secondPrice), targetsKind: "strategy" as const } : {}),
+        riskPerShare: n2(risk),
+      };
+      sizing = { method: s.signal.targetWeight != null ? "equal-weight" : "risk", qty: pos.qty, capital: r2(pos.qty * pos.entryPrice), maxLoss: pos.stop != null ? r2(pos.qty * Math.max(0, pos.entryPrice - pos.stop)) : null, riskPctOfCapital: null, limitedBy: null };
+      note = `Bought at the next open (${r2(pos.entryPrice)}).`;
+    } else if (closed) {
+      note = `Bought at the next open and already sold (${closed.exitReason}).`;
+    } else if (s.d === lastD) {
+      sizing = sizeNow(inst, s.signal, levels, s.regime);
+      if (sizing.qty <= 0) { type = "WATCH"; failed = [{ label: `Not bought: ${sizing.limitedBy ?? "size is zero"}`, pass: false, kind: "risk" }]; }
+      else if (sizing.limitedBy) note = `Size limited by ${sizing.limitedBy}.`;
+    } else {
+      const skip = st.journal.find((j) => j.kind === "SKIP" && j.symbol === s.symbol && j.strategyId === s.strategyId && j.day > s.day);
+      type = "WATCH";
+      failed = [{ label: skip ? skip.text.replace(/^Entry skipped: /, "Not bought: ") : "Not bought at the next open", pass: false, kind: "risk" }];
+    }
+    push({ strategyId: s.strategyId, symbol: s.symbol, type, day: s.day, barsAgo, reason: s.reason, tag: s.tag, close: r2(close), changePct: changeAt(s.symbol, s.d), levels, sizing, score: n2(s.signal.score), checks, failed, note, remainingQty: null });
+  }
+
+  // ---- stops and targets hit inside the window are EXIT alerts too
+  for (const t of st.trades) {
+    if (!EXIT_REASONS.includes(t.exitReason)) continue;
+    const d = dOf(t.exitDay);
+    if (d < fromD) continue;
+    mark(t.symbol, { day: t.exitDay, strategyId: t.strategyId, action: "SELL", reason: t.exitReason });
+    const what = t.exitReason === "target" ? `target 1 reached at ${t.exitPrice}: sold ${t.qty}, ${t.remainingQty} left` : t.exitReason === "second target" ? `target 2 reached at ${t.exitPrice}: sold the rest` : `${t.exitReason} hit at ${t.exitPrice}`;
+    push({ strategyId: t.strategyId, symbol: t.symbol, type: "EXIT", day: t.exitDay, barsAgo: lastD - d, reason: what, tag: t.tag, close: r2(closeAt(t.symbol, d)), changePct: changeAt(t.symbol, d), levels: null, sizing: null, score: null, checks: [], note: null, remainingQty: t.remainingQty });
+  }
+
+  // ---- WATCH: setups without a trigger today, and today's stock rows
+  const evals = new Map<string, Map<string, Evaluation | null>>(); // strategy → symbol → evaluation
+  const ctxs = new Map(runnable.map((i) => [i.def.id, ctxFor(i)]));
+  const universe = [...data.universe.members("selected", lastDay)].filter((s) => data.bars.has(s));
+  for (const inst of runnable) {
+    const ctx = ctxs.get(inst.def.id)!;
+    const m = new Map<string, Evaluation | null>();
+    const watch: { sym: string; ev: Evaluation }[] = [];
+    for (const sym of universe) {
+      const ev = inst.def.explain?.(ctx, sym) ?? null;
+      m.set(sym, ev);
+      if (!ev?.watch) continue;
+      if (st.positions.some((p) => p.symbol === sym && p.strategyId === inst.def.id)) continue;
+      if (keys.has(`${inst.def.id}|${sym}|${lastDay}|BUY`) || keys.has(`${inst.def.id}|${sym}|${lastDay}|WATCH`)) continue;
+      watch.push({ sym, ev });
+    }
+    // the strongest setups first; a long watchlist is not useful
+    watch.sort((a, b) => (b.ev.score ?? -Infinity) - (a.ev.score ?? -Infinity));
+    for (const { sym, ev } of watch.slice(0, MAX_WATCH)) {
+      push({ strategyId: inst.def.id, symbol: sym, type: "WATCH", day: lastDay, barsAgo: 0, reason: ev.watch!, tag: null, close: r2(closeAt(sym, lastD)), changePct: changeAt(sym, lastD), levels: null, sizing: null, score: n2(ev.score), checks: ev.checks, note: null, remainingQty: null });
+    }
+    evals.set(inst.def.id, m);
+  }
+
+  // ---- simulated positions and exposure
+  const positions: SimPosition[] = st.positions.map((p) => {
+    const close = closeAt(p.symbol, lastD);
+    return {
+      strategyId: p.strategyId, symbol: p.symbol, tag: p.tag, sector: book.sector(p.symbol), entryDay: p.entryDay, entry: r2(p.entryPrice), qty: p.qty,
+      stop: n2(p.stop), target1: p.target && !p.target.done ? n2(p.target.price) : null, target2: n2(p.target?.secondPrice),
+      close: r2(close), value: r2(close * p.qty), pnlPct: r2((close / p.entryPrice - 1) * 100), daysHeld: lastD - dOf(p.entryDay),
+    };
+  });
+  const invested = positions.reduce((a, p) => a + p.value, 0);
+  const sectors = new Map<string, number>();
+  for (const p of positions) if (p.sector) sectors.set(p.sector, (sectors.get(p.sector) ?? 0) + p.value);
+  const exposure: Exposure = {
+    capital: cfg.capital, equity: r2(equity), invested: r2(invested), investedPct: r2((invested / equity) * 100), cash: r2(st.cash),
+    openPositions: positions.length, maxOpenPositions: cfg.risk.maxOpenPositions,
+    bySector: [...sectors].map(([sector, value]) => ({ sector, value: r2(value), pct: r2((value / equity) * 100) })).sort((a, b) => b.value - a.value),
+    byStrategy: runnable.map((i) => {
+      const ps = positions.filter((p) => p.strategyId === i.def.id);
+      const value = ps.reduce((a, p) => a + p.value, 0);
+      return { strategyId: i.def.id, value: r2(value), pct: r2((value / equity) * 100), capitalPct: r2((i.capitalShare ?? 1) * 100), positions: ps.length };
+    }),
+  };
+
+  // ---- momentum ranking (also shown when the strategy is switched off, for the Stocks page)
+  const momInst = strategies.find((s) => s.def.id === "multi-factor-momentum");
+  let rankRows: MomentumRow[] = [];
+  let rankingTotal = 0;
+  if (momInst) {
+    const prep = book.preps.get(momInst.def.id) ?? momInst.def.prepare(data, momInst.params);
+    const table = momentumTable(data, lastD, momInst.params as never, prep as never);
+    rankRows = table.rows;
+    rankingTotal = table.ranked.length;
+  }
+  const momBy = new Map(rankRows.map((r) => [r.symbol, r]));
+
+  // ---- one row per stock
+  const mkt = marketCtx(data);
   const stocks: StockRow[] = [];
   for (const sym of symbolsForRows) {
-    const b = data.bars.get(sym);
-    if (!b || b.length < 2) continue;
-    const t = technicalSnapshot(b);
+    const x = bar(sym, lastD);
+    if (!x || x.b.length < 2) continue;
+    const { b, i } = x;
+    const s50 = sma(b.c, 50)[i], s200 = sma(b.c, 200)[i];
+    const c = b.c[i];
+    const trend = c > s50 && s50 > s200 ? "Uptrend" : c < s50 && s50 < s200 ? "Downtrend" : "Sideways";
+    const rsN = relStrength(ret(b.c, i, 126), mkt.indexRet(lastD, 126));
+    const mr = momBy.get(sym);
     stocks.push({
-      symbol: sym, close: b.c[b.length - 1], changePct: changeAt(sym),
-      tech: t && { score: t.score, max: t.max, label: t.label }, long: longTermMetrics(b), fund: fundamentalsFor(data.fundamentals, sym, b.c[b.length - 1]),
+      symbol: sym, close: r2(c), changePct: changeAt(sym, lastD), sma50: n2(s50), sma200: n2(s200), trend,
+      rsNifty: Number.isFinite(rsN) ? r2(rsN * 100) : null, rsPercentile: n2(mkt.rsPercentile(sym, lastD)),
+      momentumRank: mr?.rank ?? null, momentumScore: mr?.score ?? null,
+      strategies: runnable.map((inst) => {
+        const ev = evals.get(inst.def.id)?.get(sym) ?? null;
+        const held = st.positions.some((p) => p.symbol === sym && p.strategyId === inst.def.id);
+        const passed = ev ? ev.checks.filter((k) => k.pass).length : 0, total = ev ? ev.checks.length : 0;
+        const status = held ? "HOLD" : ev?.entry ? "BUY" : ev?.watch ? "WATCH" : "no";
+        return { strategyId: inst.def.id, status, passed, total };
+      }),
     });
   }
 
-  return { lastDay, lookback, regime: marketRegime(data), signals, holdings, portfolios, stocks, skipped, markers };
+  // history keeps what the simulated portfolio did (bought and sold); entries it skipped matter only when fresh
+  const kept = signals.filter((x) => x.fresh || x.type !== "WATCH");
+  signals.length = 0;
+  signals.push(...kept);
+  signals.sort((a, b) => b.day - a.day || (a.type === b.type ? 0 : a.type === "BUY" ? -1 : b.type === "BUY" ? 1 : a.type === "EXIT" ? -1 : 1) || (b.score ?? -Infinity) - (a.score ?? -Infinity));
+  return {
+    lastDay, lookback, regime: marketRegime(cfg, data),
+    strategies: runnable.map((i) => ({ id: i.def.id, capitalShare: i.capitalShare ?? 1 })),
+    signals, positions, exposure,
+    ranking: rankRows.filter((r): r is MomentumRow & { rank: number } => r.rank != null).sort((a, b) => a.rank - b.rank), rankingTotal,
+    stocks, skipped, warnings: [...warnings, ...data.warnings], markers, preps: book.preps,
+  };
 }
 
-export function marketRegime(data: Dataset): MarketRegime | null {
+export function marketRegime(cfg: EngineConfig, data: Dataset): MarketRegime | null {
   const c = data.index.c;
   const i = data.index.length - 1;
   if (i < 1) return null;
-  const e = ema(c, 200)[i], s = sma(c, 200)[i];
+  const e = ema(c, 200)[i], s = sma(c, 200)[i], m = sma(c, cfg.risk.regimeFilter.maPeriod)[i];
   return {
     close: r2(c[i]), changePct: r2((c[i] / c[i - 1] - 1) * 100),
-    ema200: Number.isFinite(e) ? r2(e) : null, sma200: Number.isFinite(s) ? r2(s) : null,
-    aboveEma200: Number.isFinite(e) && c[i] > e, aboveSma200: Number.isFinite(s) && c[i] > s,
+    ema200: n2(e), sma200: n2(s), aboveEma200: Number.isFinite(e) && c[i] > e, aboveSma200: Number.isFinite(s) && c[i] > s,
+    maPeriod: cfg.risk.regimeFilter.maPeriod, ma: n2(m), aboveMa: Number.isFinite(m) && c[i] > m,
+    multiplier: regimeMultiplier(cfg.risk, c[i], m, true), filterEnabled: cfg.risk.regimeFilter.enabled,
   };
+}
+
+/** Today's view of every strategy for one stock (stock page): checks, BUY/WATCH, held or not. */
+export function explainStock(cfg: EngineConfig, data: Dataset, strategies: ScanInput[], symbol: string, preps?: Map<string, unknown>): { strategyId: string; evaluation: Evaluation | null }[] {
+  const d = data.days.length - 1;
+  return strategies.map((s) => {
+    if (barToday(data, symbol, d) < 0 || !s.def.explain) return { strategyId: s.def.id, evaluation: null };
+    const prep = preps?.get(s.def.id) ?? s.def.prepare(data, s.params);
+    const ctx: StrategyCtx = { d, day: data.days[d], data, params: s.params, prep, positions: [], bookSymbols: new Set(), holidays: cfg.data.holidays };
+    return { strategyId: s.def.id, evaluation: s.def.explain(ctx, symbol) };
+  });
 }

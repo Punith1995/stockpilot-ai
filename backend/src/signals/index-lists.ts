@@ -24,19 +24,20 @@ const REFRESH_MS = 24 * 60 * 60_000;
 const MIN_MEMBERS = 50; // a shorter file is treated as a bad download
 
 /** Reads the Symbol (and Industry, when present) columns of an NSE constituent CSV. */
-export function parseConstituentRows(csv: string, minMembers = MIN_MEMBERS): { symbol: string; industry: string | null }[] {
+export function parseConstituentRows(csv: string, minMembers = MIN_MEMBERS): { symbol: string; industry: string | null; name: string | null }[] {
   const rows = parseCsv(csv);
   const head = rows[0]?.map((h) => h.trim().toLowerCase()) ?? [];
   const idx = head.indexOf("symbol");
   const ind = head.indexOf("industry");
+  const nm = head.indexOf("company name");
   if (idx < 0) throw new Error("file has no Symbol column");
   const seen = new Set<string>();
-  const out: { symbol: string; industry: string | null }[] = [];
+  const out: { symbol: string; industry: string | null; name: string | null }[] = [];
   for (const r of rows.slice(1)) {
     const symbol = (r[idx] ?? "").trim().toUpperCase();
     if (!/^[A-Z0-9&-]{1,20}$/.test(symbol) || seen.has(symbol)) continue;
     seen.add(symbol);
-    out.push({ symbol, industry: ind >= 0 ? (r[ind] ?? "").trim() || null : null });
+    out.push({ symbol, industry: ind >= 0 ? (r[ind] ?? "").trim() || null : null, name: nm >= 0 ? (r[nm] ?? "").trim() || null : null });
   }
   if (out.length < minMembers) throw new Error(`only ${out.length} symbols found`);
   return out;
@@ -50,6 +51,7 @@ export class IndexLists {
   private members: Record<Group, Set<string>> = { large: new Set(), mid: new Set(), small: new Set() };
   private extra: Record<ExtraList, Set<string>> = { nifty50: new Set(), nifty200: new Set() };
   private sectors = new Map<string, string>();
+  private names = new Map<string, string>();
   private errors: Partial<Record<Group | ExtraList, string>> = {};
   private loadedAt: string | null = null;
   private timer: NodeJS.Timeout | null = null;
@@ -73,7 +75,7 @@ export class IndexLists {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const rows = parseConstituentRows(await res.text());
         this.members[g] = new Set(rows.map((r) => r.symbol));
-        for (const r of rows) if (r.industry) this.sectors.set(r.symbol, r.industry);
+        for (const r of rows) { if (r.industry) this.sectors.set(r.symbol, r.industry); if (r.name) this.names.set(r.symbol, r.name); }
         delete this.errors[g];
       } catch (e) {
         this.errors[g] = `${INDEX_SOURCES[g].name}: ${(e as Error).message}`;
@@ -88,7 +90,7 @@ export class IndexLists {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const rows = parseConstituentRows(await res.text(), x === "nifty50" ? 40 : MIN_MEMBERS);
         this.extra[x] = new Set(rows.map((r) => r.symbol));
-        for (const r of rows) if (r.industry) this.sectors.set(r.symbol, r.industry);
+        for (const r of rows) { if (r.industry) this.sectors.set(r.symbol, r.industry); if (r.name) this.names.set(r.symbol, r.name); }
         delete this.errors[x];
       } catch (e) {
         this.errors[x] = `${EXTRA_SOURCES[x].name}: ${(e as Error).message}`;
@@ -113,6 +115,9 @@ export class IndexLists {
   /** Industry from the NSE list files, used as the sector for the sector cap. */
   sectorOf(symbol: string): string | null { return this.sectors.get(symbol) ?? null; }
   sectorMap(): Map<string, string> { return new Map(this.sectors); }
+
+  /** Company name from the NSE list files. */
+  nameOf(symbol: string): string | null { return this.names.get(symbol) ?? null; }
 
   groupOf(symbol: string): Group | null {
     if (this.members.large.has(symbol)) return "large";

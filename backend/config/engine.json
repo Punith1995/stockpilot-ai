@@ -1,5 +1,5 @@
 {
-  "_note": "Single config for the strategy engine: every rate and parameter lives here. Alerts and backtests only: this app never places an order.",
+  "_note": "Single config for the strategy engine: every rate and parameter lives here. Settings changed in the app override these until the server restarts (export them from Settings to keep a copy). Alerts and backtests only: this app never places an order.",
   "capital": 1000000,
   "costs": {
     "_source": "Zerodha equity delivery charges, checked Dec 2026 on zerodha.com/charges. Re-check before relying on results.",
@@ -19,11 +19,33 @@
     "defaultStopAtr": 2,
     "maxPositionPct": 20,
     "maxSectorPct": 25,
-    "maxSwingPositions": 10,
     "regimeFilter": {
       "enabled": true,
       "maPeriod": 200,
       "exposureMultiplier": 0.5
+    },
+    "maxOpenPositions": 10,
+    "_note": "Position size = capital x riskPerTradePct / (entry - stop). maxOpenPositions counts every open position across the three strategies, momentum holdings included."
+  },
+  "universes": {
+    "_note": "NIFTY 100 (large), NIFTY Midcap 150 (mid), NIFTY Smallcap 250 (small).",
+    "large": true,
+    "mid": true,
+    "small": true
+  },
+  "strategyControl": {
+    "_note": "capitalPct is each strategy's share of capital when the strategies run together (the scan and the combined backtest). A single-strategy backtest uses all of the capital.",
+    "multi-factor-momentum": {
+      "enabled": true,
+      "capitalPct": 50
+    },
+    "trend-breakout": {
+      "enabled": true,
+      "capitalPct": 25
+    },
+    "ema-pullback": {
+      "enabled": true,
+      "capitalPct": 25
     }
   },
   "backtest": {
@@ -36,10 +58,10 @@
     }
   },
   "scan": {
-    "_note": "A signal counts as new for `lookback` daily candles.",
+    "_note": "A signal is fresh for `lookback` completed daily candles. The scan keeps historyYears of prices and replays holdWindowDays trading days to know which simulated positions are open.",
     "lookback": 2,
-    "historyYears": 1.6,
-    "holdWindowDays": 260
+    "historyYears": 2.3,
+    "holdWindowDays": 250
   },
   "ranking": {
     "_note": "Strategies are ranked by out-of-sample Sharpe from the comparison backtest. Fewer closed trades than minPositions, or fewer years than minYears, is too little evidence to rank.",
@@ -51,12 +73,7 @@
     "indexName": "NIFTY 50",
     "historyYears": 11,
     "suspectGapPct": 25,
-    "etfs": [
-      "NIFTYBEES",
-      "GOLDBEES",
-      "BANKBEES",
-      "JUNIORBEES"
-    ],
+    "etfs": [],
     "holidays": []
   },
   "strategies": {}

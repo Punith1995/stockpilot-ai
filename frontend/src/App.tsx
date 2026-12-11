@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
+import { Dashboard } from "./pages/Dashboard";
 import { Signals } from "./pages/Signals";
 import { Charts } from "./pages/Charts";
 import { Backtest } from "./pages/Backtest";
@@ -10,7 +11,8 @@ export default function App() {
   return (
     <Routes>
       <Route element={<Shell />}>
-        <Route index element={<Navigate to="/signals" replace />} />
+        <Route index element={<Navigate to="/dashboard" replace />} />
+        <Route path="dashboard" element={<Dashboard />} />
         <Route path="signals" element={<Signals />} />
         <Route path="charts" element={<Charts />} />
         <Route path="backtest" element={<Backtest />} />

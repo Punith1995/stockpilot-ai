@@ -15,6 +15,8 @@ export const WARMUP_BARS = 280;
 
 export interface OpenMark { strategyId: string; symbol: string; qty: number; entryPrice: number; entryDay: number; lastClose: number; unrealized: number }
 
+export interface PeriodReturn { period: string; returnPct: number; benchmarkPct: number | null }
+
 export interface RunResult {
   fromDay: number;
   toDay: number;
@@ -24,6 +26,48 @@ export interface RunResult {
   metrics: Metrics;
   journal: JournalEntry[];
   skipped: number;
+  yearly: PeriodReturn[];
+  monthly: PeriodReturn[];
+}
+
+/** NIFTY 50 bought and held over the same days (no costs), for comparison. */
+export interface Benchmark { name: string; totalReturnPct: number; cagrPct: number | null; maxDrawdownPct: number }
+
+export function benchmarkFor(cfg: EngineConfig, data: Dataset, fromD: number, toD: number): Benchmark | null {
+  const a = data.indexLast[fromD], b = data.indexLast[toD];
+  if (a < 0 || b <= a) return null;
+  const c = data.index.c;
+  let peak = c[a], dd = 0;
+  for (let i = a; i <= b; i++) { peak = Math.max(peak, c[i]); dd = Math.max(dd, (peak - c[i]) / peak); }
+  const years = (data.index.day[b] - data.index.day[a]) / 365.25;
+  const tot = c[b] / c[a] - 1;
+  return { name: cfg.data.indexName, totalReturnPct: r2(tot * 100), cagrPct: years > 0 ? r2(((1 + tot) ** (1 / years) - 1) * 100) : null, maxDrawdownPct: r2(dd * 100) };
+}
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
+/** Returns per calendar year and month from the equity curve, with NIFTY 50 over the same spans. */
+export function periodReturns(data: Dataset, equity: EquityPoint[], startEquity: number, key: (iso: string) => string): PeriodReturn[] {
+  const out: PeriodReturn[] = [];
+  let prevEq = startEquity, prevIdx = NaN, cur: string | null = null, lastEq = startEquity, lastIdx = NaN, firstIdx = NaN;
+  const idxOn = (day: number) => {
+    let lo = 0, hi = data.index.length - 1, best = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (data.index.day[m] <= day) { best = m; lo = m + 1; } else hi = m - 1; }
+    return best >= 0 ? data.index.c[best] : NaN;
+  };
+  const close = () => {
+    if (cur == null) return;
+    const base = Number.isFinite(prevIdx) ? prevIdx : firstIdx;
+    out.push({ period: cur, returnPct: r2((lastEq / prevEq - 1) * 100), benchmarkPct: Number.isFinite(base) && Number.isFinite(lastIdx) ? r2((lastIdx / base - 1) * 100) : null });
+    prevEq = lastEq; prevIdx = lastIdx;
+  };
+  for (const p of equity) {
+    const k = key(dayToIso(p.day));
+    if (k !== cur) { close(); cur = k; if (!Number.isFinite(firstIdx)) firstIdx = idxOn(p.day - 1); }
+    lastEq = p.equity; lastIdx = idxOn(p.day);
+  }
+  close();
+  return out;
 }
 
 const tick = () => new Promise<void>((r) => setImmediate(r));
@@ -47,6 +91,8 @@ export function runRange(
     metrics: computeMetrics(state.equity, state.trades, state.totals, capital, cfg.backtest.riskFreePct),
     journal: state.journal,
     skipped: state.journal.filter((j) => j.kind === "SKIP").length,
+    yearly: periodReturns(data, state.equity, capital, (iso) => iso.slice(0, 4)),
+    monthly: periodReturns(data, state.equity, capital, (iso) => iso.slice(0, 7)),
   };
 }
 
@@ -65,15 +111,13 @@ export interface Readiness { blocked: string | null; warnings: string[] }
 
 export function readiness(def: StrategyDef, params: Params, data: Dataset): Readiness {
   const warnings: string[] = [];
-  if (def.requires.fundamentals === "pointInTime") {
-    if (!data.fundamentals) return { blocked: "Needs fundamentals.csv (ROE, debt/equity, cash flow, EPS). Kite does not provide fundamentals.", warnings };
-    if (!data.fundamentals.pointInTime) return { blocked: "fundamentals.csv has rows without a published date, so a backtest would use figures before they were public.", warnings };
+  if (params.useFundamentals === true) {
+    if (!data.fundamentals) warnings.push("Fundamentals are switched on but no fundamentals.csv is loaded, so the price-only version runs.");
+    else if (!data.fundamentals.pointInTime) warnings.push("fundamentals.csv has rows without a published date. Using today's figures on past dates would be look-ahead, so the price-only version runs.");
   }
-  if (def.requires.results === "required" && !data.results) return { blocked: "Needs results_calendar.csv (results announcement dates).", warnings };
-  if (def.requires.results === "optional" && !data.results) warnings.push("No results calendar: the 3-day pre-results blackout is not applied.");
   for (const u of def.universes(params)) {
     if (u === "etfs" || u === "custom") continue;
-    if (!data.universe.isPointInTime(u as UniverseId)) warnings.push(`${u}: today's members are used for every year (survivorship bias: past results look better than they were). Supply index_constituents_history.csv to fix.`);
+    if (!data.universe.isPointInTime(u as UniverseId)) warnings.push("Today's index members are used for every past date (survivorship bias: stocks that dropped out of the indices are missing, so past results look better than they were). Add index_constituents_history.csv to fix this.");
   }
   return { blocked: null, warnings };
 }
@@ -179,7 +223,7 @@ export function equityCsv(equity: EquityPoint[]): string {
 }
 
 export function tradesCsv(trades: Trade[]): string {
-  const head = ["strategy", "symbol", "entry_type", "entry_date", "entry_price", "exit_date", "exit_price", "qty", "gross_pnl", "costs", "net_pnl", "r_multiple", "days_held", "exit_reason"];
-  const rows = trades.map((t) => [t.strategyId, t.symbol, t.tag, dayToIso(t.entryDay), t.entryPrice, dayToIso(t.exitDay), t.exitPrice, t.qty, t.grossPnl, t.costs, t.netPnl, t.rMultiple, t.daysHeld, t.exitReason].map(csvCell).join(","));
+  const head = ["strategy", "symbol", "entry_type", "entry_date", "entry_price", "initial_stop", "target_1", "target_2", "exit_date", "exit_price", "qty", "remaining_qty", "gross_pnl", "costs", "net_pnl", "r_multiple", "days_held", "exit_reason"];
+  const rows = trades.map((t) => [t.strategyId, t.symbol, t.tag, dayToIso(t.entryDay), t.entryPrice, t.initialStop, t.target1, t.target2, dayToIso(t.exitDay), t.exitPrice, t.qty, t.remainingQty, t.grossPnl, t.costs, t.netPnl, t.rMultiple, t.daysHeld, t.exitReason].map(csvCell).join(","));
   return [head.join(","), ...rows].join("\n") + "\n";
 }

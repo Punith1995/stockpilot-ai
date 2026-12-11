@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Book, newBookState } from "../src/engine/book.js";
+import { Book, newBookState, portfolioWeights } from "../src/engine/book.js";
 import { fillCosts } from "../src/engine/costs.js";
 import { bars, dataset, scripted, testConfig } from "./engine-helpers.js";
 import type { Signal } from "../src/engine/types.js";
@@ -91,7 +91,7 @@ describe("book timing and fills", () => {
   it("limits open positions per book", () => {
     const data = dataset([bars("AAA", ROWS), bars("BBB", ROWS), bars("CCC", ROWS)]);
     const sig = (s: string): Signal => ({ symbol: s, action: "BUY", reason: "x", stop: { level: 50 } });
-    const book = new Book(testConfig({ risk: { maxSwingPositions: 2, regimeFilter: { enabled: false } } }), data, [{ def: scripted("s", { 1: [sig("AAA"), sig("BBB"), sig("CCC")] }), params: {} }], newBookState("t", 1_000_000), { journalLimit: 100 });
+    const book = new Book(testConfig({ risk: { maxOpenPositions: 2, regimeFilter: { enabled: false } } }), data, [{ def: scripted("s", { 1: [sig("AAA"), sig("BBB"), sig("CCC")] }), params: {} }], newBookState("t", 1_000_000), { journalLimit: 100 });
     book.run(1, 3);
     expect(book.state.positions.length).toBe(2);
   });
@@ -99,7 +99,7 @@ describe("book timing and fills", () => {
   it("two strategies in one book share the position limit and never hold the same stock twice", () => {
     const data = dataset([bars("AAA", ROWS), bars("BBB", ROWS)]);
     const sig = (s: string): Signal => ({ symbol: s, action: "BUY", reason: "x", stop: { level: 50 } });
-    const book = new Book(testConfig({ risk: { maxSwingPositions: 1, regimeFilter: { enabled: false } } }), data, [
+    const book = new Book(testConfig({ risk: { maxOpenPositions: 1, regimeFilter: { enabled: false } } }), data, [
       { def: scripted("a", { 1: [sig("AAA")] }), params: {} },
       { def: scripted("b", { 1: [sig("AAA"), sig("BBB")] }), params: {} },
     ], newBookState("t", 1_000_000), { journalLimit: 100 });
@@ -113,7 +113,7 @@ describe("portfolio rebalancing", () => {
     const data = dataset([bars("AAA", ROWS), bars("BBB", ROWS)]);
     const w = (s: string, x: number): Signal => ({ symbol: s, action: "BUY", reason: "rank", targetWeight: x });
     const def = scripted("m", { 1: [w("AAA", 0.5), w("BBB", 0.5)], 4: [w("AAA", 0.5)] }, "portfolio");
-    const book = new Book(testConfig(), data, [{ def, params: {} }], newBookState("t", 1_000_000), { journalLimit: 100 });
+    const book = new Book(testConfig({ risk: { maxPositionPct: 100, regimeFilter: { enabled: false } } }), data, [{ def, params: {} }], newBookState("t", 1_000_000), { journalLimit: 100 });
     book.run(1, 3);
     expect(book.state.positions.map((p) => p.symbol).sort()).toEqual(["AAA", "BBB"]);
     const aaa = book.state.positions.find((p) => p.symbol === "AAA")!;
@@ -130,10 +130,44 @@ describe("portfolio rebalancing", () => {
     const falling = bars("NIFTY 50", Array.from({ length: n }, (_, i) => { const c = 20_000 - i * 10; return [c, c + 5, c - 5, c, 0] as [number, number, number, number, number]; }));
     const data = dataset([bars("AAA", rows)], { index: falling });
     const def = scripted("m", { 220: [{ symbol: "AAA", action: "BUY", reason: "r", targetWeight: 1 }] }, "portfolio", { usesRegimeFilter: () => true });
-    const book = new Book(testConfig({ risk: { regimeFilter: { enabled: true } } }), data, [{ def, params: {} }], newBookState("t", 1_000_000), { journalLimit: 100 });
+    const book = new Book(testConfig({ risk: { maxPositionPct: 100, regimeFilter: { enabled: true } } }), data, [{ def, params: {} }], newBookState("t", 1_000_000), { journalLimit: 100 });
     book.run(219, 222);
     const pos = book.state.positions[0];
     expect(pos.qty * 100).toBeLessThanOrEqual(500_000);
     expect(pos.qty * 100).toBeGreaterThan(480_000);
+  });
+
+  it("equal weight among picks, capped at 20% a stock, limited to free position slots, held names first", () => {
+    const cfg = testConfig({ risk: { maxPositionPct: 20, maxOpenPositions: 3 } });
+    const sig = (s: string): Signal => ({ symbol: s, action: "BUY", reason: "r", targetWeight: 0.25 });
+    const sigs = ["HELD", "B", "C", "D"].map(sig);
+    const w = portfolioWeights(cfg, sigs, { share: 1, slots: 3, held: new Set(["HELD"]), takenByOthers: new Set(["C"]), regime: 0.5 });
+    expect([...w.keys()]).toEqual(["HELD", "B", "D"]); // C is held by another strategy
+    expect(w.get("HELD")).toBeCloseTo(0.2); // 1/3 capped at 20%
+    expect(w.get("B")).toBeCloseTo(0.1); // a new name in a weak market: × 0.5
+    const half = portfolioWeights(cfg, sigs.slice(0, 2), { share: 0.5, slots: 3, held: new Set(), takenByOthers: new Set(), regime: 1 });
+    expect(half.get("HELD")).toBeCloseTo(0.2); // 0.5 / 2 = 25%, capped at 20%
+    expect(portfolioWeights(cfg, sigs, { share: 1, slots: 0, held: new Set(), takenByOthers: new Set(), regime: 1 }).size).toBe(0);
+  });
+
+  it("counts every strategy's holdings against the open-position limit", () => {
+    const data = dataset([bars("AAA", ROWS), bars("BBB", ROWS), bars("CCC", ROWS)]);
+    const port = scripted("m", { 1: [{ symbol: "AAA", action: "BUY", reason: "r", targetWeight: 0.3 }, { symbol: "BBB", action: "BUY", reason: "r", targetWeight: 0.3 }] }, "portfolio");
+    const swing = scripted("s", { 2: [{ symbol: "CCC", action: "BUY", reason: "r", stop: { level: 95 } }] });
+    const book = new Book(testConfig({ risk: { maxOpenPositions: 2, regimeFilter: { enabled: false } } }), data, [{ def: port, params: {}, capitalShare: 0.5 }, { def: swing, params: {}, capitalShare: 0.5 }], newBookState("t", 1_000_000), { journalLimit: 100 });
+    book.run(1, 4);
+    expect(book.state.positions.map((p) => p.symbol).sort()).toEqual(["AAA", "BBB"]);
+    expect(book.state.journal.some((j) => j.kind === "SKIP" && /max 2 open positions/.test(j.text))).toBe(true);
+    // the portfolio used its half of the capital: 0.5 / 2 names = 25%, capped at 20% each
+    for (const p of book.state.positions) expect(p.qty * p.entryPrice).toBeLessThanOrEqual(200_000 * 1.01);
+  });
+
+  it("sizes a swing trade on its strategy's capital share", () => {
+    const data = dataset([bars("AAA", ROWS)]);
+    const swing = scripted("s", { 1: [{ symbol: "AAA", action: "BUY", reason: "r", stop: { level: 95 } }] });
+    const book = new Book(testConfig(), data, [{ def: swing, params: {}, capitalShare: 0.25 }], newBookState("t", 1_000_000), { journalLimit: 100 });
+    book.run(1, 3);
+    // 1% of ₹2,50,000 = ₹2,500 at risk; (102 − 95) = 7 a share → 357 shares
+    expect(book.state.positions[0].qty).toBe(357);
   });
 });

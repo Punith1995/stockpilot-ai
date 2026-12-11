@@ -5,7 +5,7 @@ import { adjustWeights, regimeMultiplier, stopFor, swingQty } from "../src/engin
 import { parseEngineConfig } from "../src/engine/config.js";
 import { barsFromCandles, isoToDay, dayToIso, suspectGaps } from "../src/engine/data/bars.js";
 import { nextTradingDays, weekday } from "../src/engine/data/calendar.js";
-import { buildUniverse, parseConstituentsHistory, parseFundamentals, parseResultsCalendar } from "../src/engine/data/reference.js";
+import { buildUniverse, parseConstituentsHistory, parseFundamentals } from "../src/engine/data/reference.js";
 import { mergeParams, STRATEGIES } from "../src/engine/strategies/index.js";
 
 const cfg = parseEngineConfig({});
@@ -152,14 +152,18 @@ describe("data layer", () => {
   });
 
   it("uses dated index membership when supplied, otherwise today's list", () => {
-    const { rows, errors } = parseConstituentsHistory("index,symbol,from,to\nnifty50,AAA,2020-01-01,2022-06-30\nnifty50,BBB,2022-07-01,\nbad,CCC,2020-01-01,");
+    const { rows, errors } = parseConstituentsHistory("index,symbol,from,to\nnifty100,AAA,2020-01-01,2022-06-30\nNIFTY 100,BBB,2022-07-01,\nbad,CCC,2020-01-01,");
     expect(errors.length).toBe(1);
-    const u = buildUniverse({ nifty50: ["ZZZ"], nifty200: ["ZZZ"] }, rows);
-    expect([...u.members("nifty50", isoToDay("2021-01-01"))]).toEqual(["AAA"]);
-    expect([...u.members("nifty50", isoToDay("2023-01-01"))]).toEqual(["BBB"]);
-    expect([...u.members("nifty200", isoToDay("2021-01-01"))]).toEqual(["ZZZ"]);
-    expect(u.isPointInTime("nifty50")).toBe(true);
-    expect(u.isPointInTime("nifty200")).toBe(false);
+    const u = buildUniverse({ large: ["ZZZ"], mid: ["MMM"] }, rows, ["large", "mid"]);
+    expect([...u.members("large", isoToDay("2021-01-01"))]).toEqual(["AAA"]);
+    expect([...u.members("large", isoToDay("2023-01-01"))]).toEqual(["BBB"]);
+    expect([...u.members("mid", isoToDay("2021-01-01"))]).toEqual(["MMM"]);
+    expect([...u.members("selected", isoToDay("2021-01-01"))].sort()).toEqual(["AAA", "MMM"]);
+    expect(u.isPointInTime("large")).toBe(true);
+    expect(u.isPointInTime("mid")).toBe(false);
+    expect(u.isPointInTime("selected")).toBe(false);
+    const onlyLarge = buildUniverse({ large: ["ZZZ"], mid: ["MMM"] }, [], ["large"]);
+    expect([...onlyLarge.members("selected", 1)]).toEqual(["ZZZ"]);
   });
 
   it("only shows fundamentals that were published by the day asked about", () => {
@@ -170,19 +174,14 @@ describe("data layer", () => {
     expect(parseFundamentals("symbol,fiscal_year,roe\nAAA,2024,18").table.pointInTime).toBe(false);
   });
 
-  it("parses the results calendar", () => {
-    const { calendar, count } = parseResultsCalendar("symbol,date\nAAA,2025-01-20\nAAA,2025-04-21");
-    expect(count).toBe(2);
-    expect(calendar.between("AAA", isoToDay("2025-01-01"), isoToDay("2025-02-01")).map(dayToIso)).toEqual(["2025-01-20"]);
-  });
 });
 
 describe("parameters", () => {
   it("merges config layers and rejects unknown keys, wrong types and bad choices", () => {
-    const def = STRATEGIES.find((s) => s.id === "ema-trend-cross")!;
-    expect(mergeParams(def, { adxMin: 25 }).adxMin).toBe(25);
-    expect(() => mergeParams(def, { adxMinn: 25 })).toThrow(/unknown/);
-    expect(() => mergeParams(def, { adxMin: "25" })).toThrow(/number/);
-    expect(() => mergeParams(def, { entry: "C" })).toThrow(/one of/);
+    const def = STRATEGIES.find((s) => s.id === "ema-pullback")!;
+    expect(mergeParams(def, { rsiMin: 55 }).rsiMin).toBe(55);
+    expect(() => mergeParams(def, { rsiMinn: 25 })).toThrow(/unknown/);
+    expect(() => mergeParams(def, { rsiMin: "25" })).toThrow(/number/);
+    expect(() => mergeParams(def, { entryMethod: "breakout" })).toThrow(/one of/);
   });
 });

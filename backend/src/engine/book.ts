@@ -11,7 +11,9 @@
  *     strategies generate signals using data up to d. Those fill at the next open.
  *
  * A book may hold several swing strategies (they share cash, position and sector limits) but at
- * most one portfolio strategy.
+ * most one portfolio strategy. When strategies run together each gets a share of the capital
+ * (capitalShare); the open-position limit, the per-stock cap and the sector cap are book-wide,
+ * so two strategies never hold the same stock at once.
  */
 import type { EngineConfig } from "./config.js";
 import { fillCosts, slipped } from "./costs.js";
@@ -35,7 +37,8 @@ export interface BookState {
   nextId: number;
 }
 
-export interface StrategyInstance { def: StrategyDef; params: Params }
+/** capitalShare: this strategy's share of the book's capital (1 when it runs alone). */
+export interface StrategyInstance { def: StrategyDef; params: Params; capitalShare?: number }
 
 export interface BookOptions {
   journalLimit: number;
@@ -45,7 +48,7 @@ export interface BookOptions {
   holidays?: string[];
 }
 
-export interface SignalRecord { d: number; day: number; strategyId: string; symbol: string; action: "BUY" | "SELL" | "STOP"; reason: string; tag: string | null; signal: Signal }
+export interface SignalRecord { d: number; day: number; strategyId: string; symbol: string; action: "BUY" | "SELL" | "STOP"; reason: string; tag: string | null; signal: Signal; regime: number }
 
 export function newBookState(id: string, capital: number): BookState {
   return {
@@ -61,7 +64,6 @@ export class Book {
   readonly signals: SignalRecord[] = [];
   readonly preps = new Map<string, unknown>();
   private indexMa: Float64Array;
-  private portfolioId: string | null;
 
   constructor(
     private cfg: EngineConfig,
@@ -72,7 +74,6 @@ export class Book {
   ) {
     const portfolios = strategies.filter((s) => s.def.kind === "portfolio");
     if (portfolios.length > 1) throw new Error("A book can hold at most one portfolio strategy");
-    this.portfolioId = portfolios[0]?.def.id ?? null;
     for (const s of strategies) this.preps.set(s.def.id, opts.preps?.get(s.def.id) ?? s.def.prepare(data, s.params));
     this.indexMa = sma(data.index.c, cfg.risk.regimeFilter.maPeriod);
   }
@@ -114,7 +115,19 @@ export class Book {
     return v;
   }
 
-  private regime(d: number, def: StrategyDef, params: Params): number {
+  shareOf(strategyId: string): number {
+    const inst = this.strategies.find((s) => s.def.id === strategyId);
+    return Math.min(1, Math.max(0, inst?.capitalShare ?? 1));
+  }
+
+  /** ₹ a strategy holds, at day d's open. */
+  investedBy(strategyId: string, d: number): number {
+    let v = 0;
+    for (const p of this.state.positions) if (p.strategyId === strategyId) { const px = this.price(p.symbol, d, "o"); v += p.qty * (Number.isFinite(px) ? px : p.entryPrice); }
+    return v;
+  }
+
+  regime(d: number, def: StrategyDef, params: Params): number {
     const i = this.data.indexLast[d];
     if (i < 0) return 1;
     return regimeMultiplier(this.cfg.risk, this.data.index.c[i], this.indexMa[i], def.usesRegimeFilter(params));
@@ -186,6 +199,8 @@ export class Book {
       positionId: pos.id, strategyId: pos.strategyId, symbol: pos.symbol, tag: pos.tag, entryDay: pos.entryDay, entryPrice: r2(pos.entryPrice),
       exitDay: this.data.days[d], exitPrice: r2(fill), qty, grossPnl: r2(gross), costs: r2(costs), netPnl: r2(net),
       rMultiple: pos.riskPerShare ? r2(net / (pos.riskPerShare * qty)) : null, daysHeld: d - this.indexOf(pos.entryDay), exitReason,
+      initialStop: pos.initialStop != null ? r2(pos.initialStop) : null, target1: pos.target ? r2(pos.target.price) : null,
+      target2: pos.target?.secondPrice != null ? r2(pos.target.secondPrice) : null, remainingQty: pos.qty - qty,
     });
     pos.qty -= qty;
     if (pos.qty <= 0) this.state.positions = this.state.positions.filter((p) => p !== pos);
@@ -214,13 +229,13 @@ export class Book {
     const rebalance = due.filter((x) => x.signal.targetWeight != null);
     if (rebalance.length) this.rebalance(d, rebalance);
 
-    // 3. swing entries
-    let swingCount = this.state.positions.filter((p) => p.strategyId !== this.portfolioId).length;
+    // 3. swing entries (the open-position limit counts every strategy, momentum holdings included)
+    let openCount = this.state.positions.length;
     for (const o of due.filter((x) => x.signal.action === "BUY" && x.signal.targetWeight == null)) {
       const sym = o.signal.symbol;
       const skip = (why: string) => this.log(day, "SKIP", `Entry skipped: ${why}`, o.strategyId, sym);
       if (this.state.positions.some((p) => p.symbol === sym)) { skip("already held in this book"); continue; }
-      if (swingCount >= this.cfg.risk.maxSwingPositions) { skip(`max ${this.cfg.risk.maxSwingPositions} open positions`); continue; }
+      if (openCount >= this.cfg.risk.maxOpenPositions) { skip(`max ${this.cfg.risk.maxOpenPositions} open positions`); continue; }
       if (barToday(this.data, sym, d) < 0) { skip("no trading on the fill day"); continue; }
       const open = this.price(sym, d, "o");
       if (o.signal.maxEntryPrice != null && open > o.signal.maxEntryPrice) { skip(`opened at ${open.toFixed(2)}, above the limit ${o.signal.maxEntryPrice.toFixed(2)}`); continue; }
@@ -228,9 +243,12 @@ export class Book {
       const stop = stopFor(o.signal.stop, fillEst, this.cfg.risk.defaultStopAtr);
       if (stop == null || stop >= fillEst) { skip("stop is not below the entry price"); continue; }
       const sector = this.sectorOf(sym);
+      const equityNow = this.equity(d, "o");
+      const share = this.shareOf(o.strategyId);
       const size = swingQty(this.cfg.risk, {
-        equity: this.equity(d, "o"), cash: this.state.cash, fill: fillEst, stop, regimeMultiplier: o.regime,
+        equity: equityNow, cash: this.state.cash, fill: fillEst, stop, regimeMultiplier: o.regime,
         sectorValue: this.sectorValue(sector, d), exemptFromSector: sector == null, estCostPct: EST_COST_PCT,
+        ...(share < 1 ? { strategyCapital: equityNow * share, strategyInvested: this.investedBy(o.strategyId, d) } : {}),
       });
       if (size.qty <= 0) { skip(size.limitedBy ?? "size is zero"); continue; }
       const risk = fillEst - stop;
@@ -241,7 +259,7 @@ export class Book {
         maxHoldDays: o.signal.maxHoldDays ?? null, tag: o.signal.tag ?? null,
       }, o.signal.reason);
       if (!pos) { skip("not enough cash"); continue; }
-      swingCount++;
+      openCount++;
       this.log(day, "FILL", `Bought ${size.qty} at ${pos.entryPrice.toFixed(2)}, stop ${stop.toFixed(2)}${size.limitedBy ? ` (size limited by ${size.limitedBy})` : ""}: ${o.signal.reason}`, o.strategyId, sym);
     }
     this.state.pending = carry;
@@ -270,10 +288,14 @@ export class Book {
     }
     for (const x of plan.filter((p) => p.delta < 0)) {
       const pos = this.state.positions.find((p) => p.strategyId === strategyId && p.symbol === x.sym)!;
-      this.sell(d, pos, -x.delta, x.px, reasons.get(x.sym) ?? "rebalance: no longer in the target list");
+      const keepsSome = (targets.get(x.sym) ?? 0) > 0;
+      this.sell(d, pos, -x.delta, x.px, keepsSome ? "rebalance: trimmed to the target weight" : reasons.get(x.sym) ?? "rebalance: no longer in the target list");
       this.log(day, "EXIT", `Rebalance: sold ${-x.delta} at ${x.px.toFixed(2)}`, strategyId, x.sym);
     }
     for (const x of plan.filter((p) => p.delta > 0)) {
+      const isNew = !this.state.positions.some((p) => p.strategyId === strategyId && p.symbol === x.sym);
+      if (isNew && this.state.positions.length >= this.cfg.risk.maxOpenPositions) { this.log(day, "SKIP", `Rebalance: max ${this.cfg.risk.maxOpenPositions} open positions`, strategyId, x.sym); continue; }
+      if (isNew && this.state.positions.some((p) => p.symbol === x.sym)) { this.log(day, "SKIP", "Rebalance: already held by another strategy", strategyId, x.sym); continue; }
       const affordable = Math.floor(this.state.cash / (x.px * (1 + EST_COST_PCT / 100) * (1 + this.cfg.costs.slippageBps / 10_000)));
       const qty = Math.min(x.delta, affordable);
       if (qty <= 0) continue;
@@ -341,9 +363,13 @@ export class Book {
         positions: this.state.positions.filter((p) => p.strategyId === inst.def.id),
         bookSymbols, holidays: this.opts.holidays ?? [],
       };
-      if (!inst.def.isRebalanceDay(ctx)) continue;
-      const sigs = inst.def.generateSignals(ctx);
       const regime = this.regime(d, inst.def, inst.params);
+      if (!inst.def.isRebalanceDay(ctx)) {
+        // portfolio strategies may still exit a holding between rebalances (e.g. a close below the 50-day SMA)
+        if (inst.def.kind === "portfolio" && inst.def.dailyExits) this.queueSwing(d, inst, inst.def.dailyExits(ctx).filter((s) => s.action === "SELL"), regime, bookSymbols);
+        continue;
+      }
+      const sigs = inst.def.generateSignals(ctx);
       if (inst.def.kind === "portfolio") this.queuePortfolio(d, inst, sigs, regime);
       else this.queueSwing(d, inst, sigs, regime, bookSymbols);
     }
@@ -351,25 +377,33 @@ export class Book {
 
   private queuePortfolio(d: number, inst: StrategyInstance, sigs: Signal[], regime: number): void {
     const day = this.data.days[d];
-    const weights = new Map<string, number>();
-    for (const s of sigs) if (s.action === "BUY" && s.targetWeight != null) weights.set(s.symbol, s.targetWeight);
-    const adj = adjustWeights(this.cfg.risk, weights, this.sectorOf, regime);
-    for (const n of adj.notes) this.log(day, "INFO", `Sector cap: ${n}`, inst.def.id);
-    if (regime < 1) this.log(day, "INFO", `NIFTY 50 below its ${this.cfg.risk.regimeFilter.maPeriod}-day average: exposure × ${regime}`, inst.def.id);
+    const id = inst.def.id;
+    const weights = portfolioWeights(this.cfg, sigs, {
+      share: this.shareOf(id),
+      slots: this.cfg.risk.maxOpenPositions - this.state.positions.filter((p) => p.strategyId !== id).length,
+      held: new Set(this.state.positions.filter((p) => p.strategyId === id).map((p) => p.symbol)),
+      takenByOthers: new Set(this.state.positions.filter((p) => p.strategyId !== id).map((p) => p.symbol)),
+      regime,
+    });
+    const adj = adjustWeights(this.cfg.risk, weights, this.sectorOf, 1);
+    for (const n of adj.notes) this.log(day, "INFO", `Sector cap: ${n}`, id);
+    if (regime < 1) this.log(day, "INFO", `NIFTY 50 below its ${this.cfg.risk.regimeFilter.maPeriod}-day average: new holdings × ${regime}`, id);
     this.state.pending = this.state.pending.filter((o) => !(o.strategyId === inst.def.id && o.signal.targetWeight != null));
     const reasons = new Map(sigs.map((s) => [s.symbol, s.reason]));
+    const bySym = new Map(sigs.map((s) => [s.symbol, s]));
     for (const [symbol, w] of adj.weights) {
-      const signal: Signal = { symbol, action: "BUY", reason: reasons.get(symbol) ?? "target", targetWeight: w };
+      const src = bySym.get(symbol);
+      const signal: Signal = { symbol, action: "BUY", reason: reasons.get(symbol) ?? "target", targetWeight: w, checks: src?.checks, score: src?.score };
       this.state.pending.push({ strategyId: inst.def.id, signalD: d, signalDay: day, regime, signal });
-      this.record(d, inst.def.id, signal);
+      if (!this.state.positions.some((p) => p.strategyId === inst.def.id && p.symbol === symbol)) this.record(d, inst.def.id, signal, regime); // new holdings only
     }
-    // an empty target list still needs a rebalance order so holdings are sold
-    if (adj.weights.size === 0) {
-      for (const p of this.state.positions.filter((x) => x.strategyId === inst.def.id)) {
-        const signal: Signal = { symbol: p.symbol, action: "SELL", reason: reasons.get(p.symbol) ?? "no longer selected", targetWeight: 0 };
-        this.state.pending.push({ strategyId: inst.def.id, signalD: d, signalDay: day, regime, signal });
-        this.record(d, inst.def.id, signal);
-      }
+    // holdings that are no longer targets are sold at the rebalance, with the strategy's reason
+    for (const p of this.state.positions.filter((x) => x.strategyId === inst.def.id)) {
+      if (adj.weights.has(p.symbol)) continue;
+      const exit = sigs.find((x) => x.action === "SELL" && x.symbol === p.symbol);
+      const signal: Signal = { symbol: p.symbol, action: "SELL", reason: exit?.reason ?? "no longer selected", targetWeight: 0, checks: exit?.checks };
+      this.state.pending.push({ strategyId: inst.def.id, signalD: d, signalDay: day, regime, signal });
+      this.record(d, inst.def.id, signal, regime);
     }
     this.log(day, "SIGNAL", `Rebalance: ${adj.weights.size} targets`, inst.def.id);
   }
@@ -390,12 +424,35 @@ export class Book {
         bookSymbols.add(s.symbol);
       }
       this.state.pending.push({ strategyId: inst.def.id, signalD: d, signalDay: day, regime, signal: s });
-      this.record(d, inst.def.id, s);
+      this.record(d, inst.def.id, s, regime);
       this.log(day, "SIGNAL", `${s.action}${s.tag ? ` (${s.tag})` : ""}: ${s.reason}`, inst.def.id, s.symbol);
     }
   }
 
-  private record(d: number, strategyId: string, s: Signal): void {
-    if (this.opts.recordSignals && s.action !== "STOP") this.signals.push({ d, day: this.data.days[d], strategyId, symbol: s.symbol, action: s.action, reason: s.reason, tag: s.tag ?? null, signal: s });
+  private record(d: number, strategyId: string, s: Signal, regime = 1): void {
+    if (this.opts.recordSignals && s.action !== "STOP") this.signals.push({ d, day: this.data.days[d], strategyId, symbol: s.symbol, action: s.action, reason: s.reason, tag: s.tag ?? null, signal: s, regime });
   }
+
+  /** Read access for the scan: indicator prep and the risk numbers it shows with each signal. */
+  sectorExposure(sector: string | null, d: number): number { return this.sectorValue(sector, d); }
+  equityAt(d: number): number { return this.equity(d, "c"); }
+  sector(s: string): string | null { return this.sectorOf(s); }
+}
+
+/**
+ * Target weights for a portfolio strategy: equal weight among its picks (held names first, in rank
+ * order), limited to the free position slots, scaled by its capital share, capped per stock, and
+ * with new names (not already held) sized × the market-filter multiplier.
+ */
+export function portfolioWeights(
+  cfg: EngineConfig, sigs: Signal[],
+  x: { share: number; slots: number; held: ReadonlySet<string>; takenByOthers: ReadonlySet<string>; regime: number },
+): Map<string, number> {
+  const picks = sigs.filter((s) => s.action === "BUY" && s.targetWeight != null && !x.takenByOthers.has(s.symbol)).map((s) => s.symbol);
+  const chosen = picks.slice(0, Math.max(0, x.slots));
+  const out = new Map<string, number>();
+  if (!chosen.length) return out;
+  const w = Math.min(x.share / chosen.length, cfg.risk.maxPositionPct / 100);
+  for (const s of chosen) out.set(s, x.held.has(s) ? w : w * x.regime);
+  return out;
 }

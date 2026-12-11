@@ -1,10 +1,11 @@
 /**
- * Risk manager shared by every strategy, in backtests and in paper trading.
- *  - Swing entries: qty = (equity × risk per trade) ÷ stop distance, capped by max position size and cash.
+ * Risk manager shared by every strategy, for alerts and backtests alike.
+ *  - Swing entries: risk amount = strategy capital × risk per trade; qty = floor(risk amount ÷ (entry − stop)),
+ *    then capped by the max position size, the strategy's remaining capital, cash and the sector cap.
  *  - Sector cap: at most maxSectorPct of equity in one sector (ETFs are exempt: they are diversified baskets).
- *  - Max open swing positions per book.
- *  - Regime filter: when NIFTY 50 is below its 200-day average, equity exposure is cut by the multiplier
- *    (swing: risk per trade is scaled; portfolio: target weights are scaled, the rest stays in cash).
+ *  - Max open positions across every strategy (checked by the book).
+ *  - Market filter: when NIFTY 50 is below its average, new positions are sized × the multiplier
+ *    (0 blocks new positions). Existing holdings are never sold because of it.
  */
 import type { RiskConfig } from "./config.js";
 import type { StopSpec } from "./types.js";
@@ -28,13 +29,17 @@ export interface SizingInput {
   sectorValue: number; // ₹ already held in this stock's sector (0 for ETFs)
   exemptFromSector: boolean;
   estCostPct: number; // rough % of value to keep aside for charges
+  strategyCapital?: number; // capital given to this strategy (default: equity)
+  strategyInvested?: number; // ₹ this strategy already holds
 }
 
 export interface SizingResult { qty: number; limitedBy: string | null }
 
 export function swingQty(cfg: RiskConfig, x: SizingInput): SizingResult {
   if (x.fill <= 0) return { qty: 0, limitedBy: "bad price" };
-  const riskRupees = x.equity * (cfg.riskPerTradePct / 100) * x.regimeMultiplier;
+  if (x.regimeMultiplier <= 0) return { qty: 0, limitedBy: "market filter: no new positions while NIFTY 50 is below its average" };
+  const capital = x.strategyCapital ?? x.equity;
+  const riskRupees = capital * (cfg.riskPerTradePct / 100) * x.regimeMultiplier;
   const perShare = x.stop != null ? x.fill - x.stop : NaN;
   if (!(perShare > 0)) return { qty: 0, limitedBy: "stop is not below the entry" };
   let qty = Math.floor(riskRupees / perShare);
@@ -43,6 +48,7 @@ export function swingQty(cfg: RiskConfig, x: SizingInput): SizingResult {
     [Math.floor((x.equity * cfg.maxPositionPct) / 100 / x.fill), `max position ${cfg.maxPositionPct}%`],
     [Math.floor(x.cash / (x.fill * (1 + x.estCostPct / 100))), "cash"],
   ];
+  if (x.strategyCapital != null) caps.push([Math.floor(Math.max(0, x.strategyCapital - (x.strategyInvested ?? 0)) / x.fill), "strategy capital"]);
   if (!x.exemptFromSector) {
     const room = (x.equity * cfg.maxSectorPct) / 100 - x.sectorValue;
     caps.push([Math.floor(Math.max(0, room) / x.fill), `sector cap ${cfg.maxSectorPct}%`]);

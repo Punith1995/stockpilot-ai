@@ -1,5 +1,5 @@
 /**
- * Shared types for the strategy engine. Paper trading only.
+ * Shared types for the strategy engine. Alerts and backtests only: nothing here places an order.
  *
  * Days are IST calendar day numbers (days since 1970-01-01 in IST), which makes daily bars
  * from different symbols line up exactly.
@@ -17,7 +17,11 @@ export interface Bars {
   length: number;
 }
 
-export type UniverseId = "nifty50" | "nifty200" | "nifty500" | "etfs" | "custom";
+/**
+ * large = NIFTY 100, mid = NIFTY Midcap 150, small = NIFTY Smallcap 250.
+ * selected = the lists switched on in Settings (or chosen for one backtest).
+ */
+export type UniverseId = "large" | "mid" | "small" | "selected" | "nifty50" | "nifty200" | "nifty500" | "etfs" | "custom";
 
 /** Who belongs to an index on a given day. */
 export interface Universe {
@@ -34,6 +38,8 @@ export interface FundamentalRow {
   debtToEquity: number | null;
   operatingCashFlow: number | null;
   epsTtm: number | null;
+  revenue: number | null; // for revenue growth
+  netProfit: number | null; // for profit growth
 }
 
 export interface FundamentalsTable {
@@ -76,6 +82,9 @@ export interface StopSpec {
 /** Partial profit at r × risk; optionally the rest at secondR × risk. */
 export interface TargetSpec { r: number; fraction: number; breakeven: boolean; secondR?: number }
 
+/** One condition a strategy checked, for the explanation shown with every signal. */
+export interface Check { label: string; pass: boolean; kind?: "setup" | "trigger" | "optional" | "risk" }
+
 /** BUY and SELL fill at the next open. STOP raises an open position's stop (trailing stop), from the next day. */
 export type Action = "BUY" | "SELL" | "STOP";
 
@@ -91,7 +100,9 @@ export interface Signal {
   maxEntryPrice?: number; // skip the fill if the next open is above this
   fraction?: number; // SELL: share of the position to sell (default all)
   stopLevel?: number; // STOP: the new stop (only ever raised)
-  tag?: string; // e.g. "Entry A"
+  tag?: string; // e.g. "Crossover" or "Pullback"
+  checks?: Check[]; // the conditions behind the signal
+  score?: number; // strategy score or ranking value (higher is stronger)
 }
 
 export interface Position {
@@ -135,6 +146,10 @@ export interface Trade {
   rMultiple: number | null;
   daysHeld: number;
   exitReason: string;
+  initialStop: number | null;
+  target1: number | null;
+  target2: number | null;
+  remainingQty: number; // still held after this exit (partial exits)
 }
 
 export interface JournalEntry {

@@ -3,12 +3,14 @@ import { NavLink, Outlet, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { syncKiteSession } from "../lib/kite-session";
+import { syncSettings } from "../lib/settings-sync";
 import { useAdminToken } from "./AdminNote";
 import { Icon } from "./Icon";
 import { fmt, tone } from "./ui";
-import type { BrokerStatus, IndexQuote } from "../types";
+import type { BrokerStatus, IndexQuote, SettingsResponse } from "../types";
 
 const NAV = [
+  { to: "/dashboard", label: "Home", icon: "home" },
   { to: "/signals", label: "Signals", icon: "signal" },
   { to: "/charts", label: "Charts", icon: "chart" },
   { to: "/backtest", label: "Backtest", icon: "flask" },
@@ -27,6 +29,17 @@ function useKite() {
     void syncKiteSession(status.data, token).then((restored) => { if (restored) void qc.invalidateQueries({ queryKey: ["broker-status"] }); });
   }, [status.data, token, qc, params]);
   return status;
+}
+
+/** Puts your saved settings back after the free server restarts. */
+function useSettingsSync() {
+  const token = useAdminToken();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingsResponse>("/engine/settings") });
+  useEffect(() => {
+    if (!q.data) return;
+    void syncSettings(q.data, token).then((restored) => { if (restored) void qc.invalidateQueries(); });
+  }, [q.data, token, qc]);
 }
 
 function Tape({ connected }: { connected: boolean }) {
@@ -60,7 +73,7 @@ function JustConnected() {
   if (params.get("kite") !== "connected") return null;
   return (
     <div role="status" className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-up/40 bg-up/10 px-4 py-2.5 text-sm text-up">
-      <span>Kite connected for today. Run a scan to get the latest signals.</span>
+      <span>Kite is connected for today. Run a scan to get the latest signals.</span>
       <button type="button" aria-label="Dismiss" onClick={() => { params.delete("kite"); setParams(params, { replace: true }); }}><Icon name="x" size={16} /></button>
     </div>
   );
@@ -68,6 +81,7 @@ function JustConnected() {
 
 export function Shell() {
   const kite = useKite();
+  useSettingsSync();
   const connected = Boolean(kite.data?.connected);
   return (
     <div className="min-h-full bg-ink">
@@ -103,10 +117,10 @@ export function Shell() {
       </div>
 
       {/* phone tab bar */}
-      <nav aria-label="Main" className="safe-bottom fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-ink lg:hidden">
+      <nav aria-label="Main" className="safe-bottom fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-line bg-ink lg:hidden">
         {NAV.map((n) => (
-          <NavLink key={n.to} to={n.to} className={({ isActive }) => `flex flex-col items-center gap-0.5 py-2 text-[11px] ${isActive ? "text-gold" : "text-muted"}`}>
-            <Icon name={n.icon} size={22} />
+          <NavLink key={n.to} to={n.to} className={({ isActive }) => `flex flex-col items-center gap-0.5 py-2 text-[10.5px] ${isActive ? "text-gold" : "text-muted"}`}>
+            <Icon name={n.icon} size={21} />
             {n.label}
           </NavLink>
         ))}

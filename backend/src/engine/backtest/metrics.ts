@@ -34,6 +34,9 @@ export interface Metrics {
   slippage: number;
   years: number;
   days: number;
+  profitFactor: number | null; // gross profit of winning positions ÷ gross loss of losing ones, after costs
+  avgHoldingDays: number | null; // trading days, per position
+  grossReturnPct: number; // total return with costs and slippage added back (approximate: sizes are as traded)
 }
 
 const r = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
@@ -56,11 +59,12 @@ export function computeMetrics(equity: EquityPoint[], trades: Trade[], totals: {
   const avgEq = equity.length ? equity.reduce((a, p) => a + p.equity, 0) / equity.length : startEquity;
 
   // one result per position (a partial exit and the rest of the same position are combined)
-  const byPos = new Map<string, { net: number; cost: number }>();
+  const byPos = new Map<string, { net: number; cost: number; days: number }>();
   for (const t of trades) {
-    const x = byPos.get(t.positionId) ?? { net: 0, cost: 0 };
+    const x = byPos.get(t.positionId) ?? { net: 0, cost: 0, days: 0 };
     x.net += t.netPnl;
     x.cost += t.entryPrice * t.qty;
+    x.days = Math.max(x.days, t.daysHeld);
     byPos.set(t.positionId, x);
   }
   const results = [...byPos.values()];
@@ -86,5 +90,8 @@ export function computeMetrics(equity: EquityPoint[], trades: Trade[], totals: {
     costDragPctPerYear: rn(years > 0 ? ((totals.costs + totals.slippage) / avgEq / years) * 100 : null),
     costs: r(totals.costs), slippage: r(totals.slippage),
     years: r(years), days: equity.length,
+    profitFactor: rn((() => { const g = wins.reduce((a, x) => a + x.net, 0), l = -losses.reduce((a, x) => a + x.net, 0); return l > 0 ? g / l : null; })()),
+    avgHoldingDays: rn(avg(results.map((x) => x.days)), 1),
+    grossReturnPct: r(((end + totals.costs + totals.slippage) / startEquity - 1) * 100),
   };
 }

@@ -50,40 +50,56 @@ async function lists(symbols: string[]): Promise<IndexLists> {
   return l;
 }
 
+const NO_LIQ = { strategies: { "multi-factor-momentum": { minTradedValueCr: 0 }, "trend-breakout": { minTradedValueCr: 0, rsMin: 50, volMult: 1.2 }, "ema-pullback": { minTradedValueCr: 0 } } };
+
 describe("daily scan", () => {
-  it("replays every strategy and reports new BUY/SELL signals with levels, open trades, picks and scores", async () => {
+  it("replays the enabled strategies together and reports BUY, EXIT and WATCH alerts, positions, exposure, ranking and stock rows", async () => {
     const end = TODAY - 3;
-    const engine = new Engine(await lists(["AAA", "BBB", "CCC"]), fakeSource(end), parseEngineConfig({ scan: { lookback: 5 } }), false);
-    const job = engine.startScan(["large", "mid", "small"]);
+    const engine = new Engine(await lists(["AAA", "BBB", "CCC"]), fakeSource(end), parseEngineConfig({ scan: { lookback: 5 }, ...NO_LIQ }), false);
+    const job = engine.startScan();
     while (job.status === "running") await new Promise((r) => setTimeout(r, 20));
-    expect(job.error ?? "").not.toMatch(/failed/i);
+    expect(job.status).toBe("done");
     const s = engine.scan!;
     expect(s.lastDay).toBe(end);
-    expect(s.regime).not.toBeNull();
+    expect(s.regime!.maPeriod).toBe(200);
+    expect(s.strategies.map((x) => x.id)).toEqual(["multi-factor-momentum", "trend-breakout", "ema-pullback"]);
+    expect(s.strategies.map((x) => x.capitalShare)).toEqual([0.5, 0.25, 0.25]);
+    expect(s.signals.length).toBeGreaterThan(0);
     for (const x of s.signals) {
-      expect(x.barsAgo).toBeLessThan(5);
-      if (x.action === "BUY") expect(x.levels!.entry).toBeGreaterThan(0);
+      expect(["BUY", "EXIT", "WATCH"]).toContain(x.type);
+      expect(x.fresh).toBe(x.barsAgo < 5);
+      if (x.type === "BUY" && x.fresh) { expect(x.levels!.entry).toBeGreaterThan(0); expect(x.sizing).not.toBeNull(); }
     }
-    expect(s.signals.length + s.holdings.length).toBeGreaterThan(0);
-    expect(s.portfolios.find((p) => p.strategyId === "momentum-30")!.picks.length).toBeGreaterThan(0);
-    expect(s.skipped.map((x) => x.strategyId).sort()).toEqual(["post-earnings-drift", "quality-value"]); // need your CSV files
+    expect(new Set(s.signals.map((x) => x.key)).size).toBe(s.signals.length);
+    expect(s.exposure.openPositions).toBe(s.positions.length);
+    expect(s.positions.length).toBeLessThanOrEqual(10);
+    expect(s.ranking.length).toBeGreaterThan(0);
     expect(s.stocks.length).toBe(53);
-    expect(s.stocks[0].tech).not.toBeNull();
+    expect(s.stocks[0].strategies.length).toBe(3);
     const chart = await engine.chart("AAA");
     expect(chart.markerSource).toBe("scan");
     expect(chart.candles.length).toBe(300);
     for (const m of chart.markers) expect(chart.names[m.strategyId]).toBeTruthy();
+    const weekly = await engine.chart("AAA", "1W");
+    expect(weekly.candles.length).toBeGreaterThan(50);
+    const report = await engine.stock("AAA");
+    expect(report.strategies.map((x) => x.strategyId)).toEqual(["multi-factor-momentum", "trend-breakout", "ema-pullback"]);
+    expect(report.strategies[1].checks.length).toBeGreaterThan(5);
+    expect(report.momentum).not.toBeNull();
   });
 
-  it("a scanned BUY is exactly a strategy entry on that stock at that close", () => {
+  it("every scanned BUY and EXIT is a marker of the same strategy on the same day (alerts and charts agree)", () => {
     const n = 500;
     const closes = Array.from({ length: n }, (_, i) => 100 + i * 0.3 + 6 * Math.sin(i / 9));
     const vols = closes.map((_, i) => (i % 9 === 0 ? 3000 : 1000));
     const data = dataset([barsFromCloses("AAA", closes, vols)]);
-    const strategies = STRATEGIES.filter((d) => d.kind === "swing").map((def) => ({ def, params: mergeParams(def) }));
-    const res = runScan(testConfig({ scan: { lookback: 10, holdWindowDays: 450 } }), data, strategies, ["AAA"]);
+    const strategies = STRATEGIES.map((def) => ({ def, params: mergeParams(def, { minTradedValueCr: 0 }), capitalShare: 1 / 3 }));
+    const res = runScan(testConfig({ scan: { lookback: 10, holdWindowDays: 200 } }), data, strategies, ["AAA"]);
     const marks = res.markers.get("AAA") ?? [];
-    for (const sig of res.signals) expect(marks.some((m) => m.strategyId === sig.strategyId && m.day === sig.day && m.action === sig.action)).toBe(true);
+    for (const sig of res.signals.filter((x) => x.type !== "WATCH" || x.barsAgo > 0)) {
+      const action = sig.type === "EXIT" ? "SELL" : "BUY";
+      expect(marks.some((m) => m.strategyId === sig.strategyId && m.day === sig.day && m.action === action)).toBe(true);
+    }
   });
 });
 
@@ -122,12 +138,13 @@ describe("stock analysis", () => {
     expect(longTermMetrics(b)!.weeklyUptrend).toBe(true);
   });
 
-  it("scores fundamentals and says when there is not enough data", () => {
-    const r = (fy: number, roe: number, eps: number) => ({ symbol: "A", published: 1, fiscalYear: fy, roe, debtToEquity: 0.4, operatingCashFlow: 10, epsTtm: eps });
-    const f = fundamentalScore([r(2025, 20, 50), r(2024, 18, 40), r(2023, 17, 35)], 1000)!;
-    expect(f.score).toBe(6);
+  it("scores fundamentals on seven checks and says when there is not enough data", () => {
+    const r = (fy: number, roe: number, eps: number, rev: number, np: number) => ({ symbol: "A", published: 1, fiscalYear: fy, roe, debtToEquity: 0.4, operatingCashFlow: 10, epsTtm: eps, revenue: rev, netProfit: np });
+    const f = fundamentalScore([r(2025, 20, 50, 1200, 130), r(2024, 18, 40, 1000, 100)], 1000)!;
+    expect(f.max).toBe(7);
+    expect(f.score).toBe(7); // growth 20%, 30%, 25%; ROE 20; D/E 0.4; OCF positive; earnings yield 5%
     expect(f.label).toBe("Strong");
-    expect(fundamentalScore([{ symbol: "A", published: 1, fiscalYear: 2025, roe: 20, debtToEquity: null, operatingCashFlow: null, epsTtm: null }], 100)!.label).toBe("Not enough data");
+    expect(fundamentalScore([{ symbol: "A", published: 1, fiscalYear: 2025, roe: 20, debtToEquity: null, operatingCashFlow: null, epsTtm: null, revenue: null, netProfit: null }], 100)!.label).toBe("Not enough data");
   });
 });
 
@@ -156,22 +173,53 @@ describe("API", () => {
     expect(res.body.kite.connected).toBe(false);
   });
 
-  it("lists the 12 strategies", async () => {
+  it("lists exactly the three strategies, each enabled with its capital share", async () => {
     const res = await request(app).get("/api/v1/engine/strategies");
-    expect(res.body.items.map((s: { number: number }) => s.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["multi-factor-momentum", "trend-breakout", "ema-pullback"]);
+    expect(res.body.items.map((s: { capitalPct: number }) => s.capitalPct)).toEqual([50, 25, 25]);
+    expect(res.body.items.every((s: { enabled: boolean }) => s.enabled)).toBe(true);
   });
 
   it("needs the admin token to scan, change settings or restore a session", async () => {
     expect((await request(app).post("/api/v1/engine/scan").send({})).status).toBe(401);
-    expect((await request(app).put("/api/v1/engine/strategies/confluence/params").send({ params: { window: 2 } })).status).toBe(401);
+    expect((await request(app).put("/api/v1/engine/strategies/ema-pullback/params").send({ params: { rsiMin: 55 } })).status).toBe(401);
+    expect((await request(app).put("/api/v1/engine/settings").send({ capital: 500000 })).status).toBe(401);
+    expect((await request(app).post("/api/v1/engine/settings/import").send({})).status).toBe(401);
     expect((await request(app).post("/api/v1/broker/session-restore").send({ blob: "x".repeat(30) })).status).toBe(401);
+  });
+
+  it("validates and applies settings, exports them and imports them back", async () => {
+    const bad = await request(app).put("/api/v1/engine/settings").set(H).send({ strategyControl: { "trend-breakout": { capitalPct: 60 } } });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.message).toMatch(/100%/);
+    expect((await request(app).put("/api/v1/engine/settings").set(H).send({ risk: { riskPerTradePct: 50 } })).status).toBe(400);
+    expect((await request(app).put("/api/v1/engine/settings").set(H).send({ universes: { large: false, mid: false, small: false } })).status).toBe(400);
+    expect((await request(app).put("/api/v1/engine/settings").set(H).send({ nonsense: 1 })).status).toBe(400);
+    const ok = await request(app).put("/api/v1/engine/settings").set(H).send({ capital: 500000, risk: { maxOpenPositions: 12 }, universes: { small: false } });
+    expect(ok.status).toBe(200);
+    expect(ok.body.edited).toBe(true);
+    expect(ok.body.settings.risk.maxOpenPositions).toBe(12);
+    await request(app).put("/api/v1/engine/strategies/ema-pullback/params").set(H).send({ params: { rsiMin: 55 } });
+    const file = (await request(app).get("/api/v1/engine/settings/export")).body;
+    expect(file.settings.capital).toBe(500000);
+    expect(file.strategyParams["ema-pullback"].rsiMin).toBe(55);
+    await request(app).delete("/api/v1/engine/settings").set(H);
+    expect((await request(app).get("/api/v1/engine/settings")).body.settings.capital).toBe(1000000);
+    const back = await request(app).post("/api/v1/engine/settings/import").set(H).send(file);
+    expect(back.status).toBe(200);
+    expect(back.body.settings.universes.small).toBe(false);
+    const ema = (await request(app).get("/api/v1/engine/strategies")).body.items.find((x: { id: string }) => x.id === "ema-pullback");
+    expect(ema.params.rsiMin).toBe(55);
+    await request(app).delete("/api/v1/engine/settings").set(H);
   });
 
   it("explains what is missing instead of failing", async () => {
     const scan = await request(app).post("/api/v1/engine/scan").set(H).send({});
     expect(scan.status).toBe(409);
     expect(scan.body.error.message).toMatch(/lists|Kite/);
-    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["confluence"] })).body.error.code).toBe("NO_HISTORY");
+    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["ema-pullback"] })).body.error.code).toBe("NO_HISTORY");
+    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["confluence"] })).status).toBe(409); // checked after history
+    expect((await request(app).get("/api/v1/engine/signals.csv")).status).toBe(409);
     expect((await request(app).get("/api/v1/engine/chart/RELIANCE")).status).toBe(409);
     expect((await request(app).get("/api/v1/market/indices")).body.connected).toBe(false);
     expect((await request(app).get("/api/v1/engine/leaderboard")).body.result).toBeNull();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Book, newBookState } from "../src/engine/book.js";
 import { computeMetrics } from "../src/engine/backtest/metrics.js";
-import { equityCsv, inOutSample, rangeFor, readiness, runRange, sensitivity, tradesCsv, walkForward } from "../src/engine/backtest/run.js";
+import { benchmarkFor, equityCsv, inOutSample, rangeFor, readiness, runRange, sensitivity, tradesCsv, walkForward } from "../src/engine/backtest/run.js";
 import { barsUntil } from "../src/engine/data/bars.js";
 import { buildDataset } from "../src/engine/data/dataset.js";
 import { buildUniverse, fundamentalsTable, resultsCalendar } from "../src/engine/data/reference.js";
@@ -36,10 +36,10 @@ function market(n = 1100): Dataset {
   const all = stocks.map((b) => b.symbol);
   const results = new Map(all.map((s) => [s, Array.from({ length: Math.floor(n / 91) }, (_, q) => DAY0 + q * 91 + 45)]));
   const rows: FundamentalRow[] = [];
-  for (const s of all) for (let y = 0; y < 4; y++) rows.push({ symbol: s, published: DAY0 + y * 365 + 30, fiscalYear: 2020 + y, roe: 12 + ((s.charCodeAt(1) + y) % 10), debtToEquity: 0.3, operatingCashFlow: 10, epsTtm: 5 + y });
+  for (const s of all) for (let y = 0; y < 4; y++) rows.push({ symbol: s, published: DAY0 + y * 365 + 30, fiscalYear: 2020 + y, roe: 12 + ((s.charCodeAt(1) + y) % 10), debtToEquity: 0.3, operatingCashFlow: 10, epsTtm: 5 + y, revenue: 100 + y * 12, netProfit: 10 + y });
   return buildDataset({
     bars: new Map([...stocks, ...etfs].map((b) => [b.symbol, b])), index,
-    universe: buildUniverse({ nifty50: all.slice(0, 8), nifty200: all, nifty500: all }),
+    universe: buildUniverse({ large: all.slice(0, 8), mid: all.slice(8) }),
     sectors: new Map(all.map((s, k) => [s, `Sector${k % 4}`])),
     etfs: ["NIFTYBEES", "GOLDBEES", "BANKBEES", "JUNIORBEES"],
     fundamentals: fundamentalsTable(rows), results: resultsCalendar(results),
@@ -55,11 +55,17 @@ function truncate(data: Dataset, cut: number): Dataset {
 
 const cfg = testConfig({ costs: { slippageBps: 10 }, risk: { regimeFilter: { enabled: true } } });
 const DATA = market();
+/** The synthetic market trades little, so the liquidity floor is switched off; other settings stay at their defaults. */
+const TEST_PARAMS: Record<string, Record<string, unknown>> = {
+  "multi-factor-momentum": { minTradedValueCr: 0, portfolioSize: 5, retainRank: 8 },
+  "trend-breakout": { minTradedValueCr: 0, rsMin: 0, volMult: 1.2 },
+  "ema-pullback": { minTradedValueCr: 0 },
+};
 
 describe("no look-ahead", () => {
   for (const def of STRATEGIES) {
     it(`${def.id}: signals up to any day are the same when later data does not exist`, () => {
-      const params = mergeParams(def, def.id === "ema-trend-cross" ? { adxMin: 0 } : {});
+      const params = mergeParams(def, TEST_PARAMS[def.id]);
       const cut = 900;
       const full = new Book(cfg, DATA, [{ def, params }], newBookState("a", 1_000_000), { journalLimit: 0, recordSignals: true });
       full.run(300, DATA.days.length - 1);
@@ -75,7 +81,7 @@ describe("no look-ahead", () => {
 
   it("every strategy produces at least one signal on the test market", () => {
     for (const def of STRATEGIES) {
-      const params = mergeParams(def, def.id === "ema-trend-cross" ? { adxMin: 0 } : def.id === "trend-template" ? { rsMin: 0, volMult: 1 } : {});
+      const params = mergeParams(def, TEST_PARAMS[def.id]);
       const b = new Book(cfg, DATA, [{ def, params }], newBookState("x", 1_000_000), { journalLimit: 0, recordSignals: true });
       b.run(300, DATA.days.length - 1);
       expect(b.signals.length, def.id).toBeGreaterThan(0);
@@ -103,8 +109,8 @@ describe("metrics", () => {
 });
 
 describe("backtest runs", () => {
-  const def = STRATEGIES.find((s) => s.id === "momentum-30")!;
-  const params = mergeParams(def, { top: 5, keepRank: 8 });
+  const def = STRATEGIES.find((s) => s.id === "multi-factor-momentum")!;
+  const params = mergeParams(def, TEST_PARAMS[def.id]);
 
   it("runs a range and reports costs; open positions are marked to the last close", () => {
     const { fromD, toD } = rangeFor(DATA, 2);
@@ -121,26 +127,38 @@ describe("backtest runs", () => {
     const { fromD, toD } = rangeFor(DATA, 2);
     const split = await inOutSample(cfg, DATA, [{ def, params }], fromD, toD, 1_000_000, 0.3);
     expect(split.inSample.days).toBeGreaterThan(split.outOfSample.days);
-    const rows = await sensitivity(cfg, DATA, def, (x) => mergeParams(def, { top: 5, keepRank: 8 }, x), fromD, toD, 1_000_000, new Map());
+    const rows = await sensitivity(cfg, DATA, def, (x) => mergeParams(def, TEST_PARAMS[def.id], x), fromD, toD, 1_000_000, new Map());
     expect(rows.map((r) => r.name)).toEqual(["Current settings", ...def.scenarios.map((s) => s.name)]);
   });
 
   it("walk-forward picks settings on training years and joins the test years", async () => {
     const { fromD, toD } = rangeFor(DATA, 3);
-    const wf = await walkForward(cfg, DATA, def, (x) => mergeParams(def, { top: 5, keepRank: 8 }, x), fromD, toD, 1_000_000, 1, 0.5, new Map());
+    const wf = await walkForward(cfg, DATA, def, (x) => mergeParams(def, TEST_PARAMS[def.id], x), fromD, toD, 1_000_000, 1, 0.5, new Map());
     expect(wf.folds.length).toBeGreaterThan(0);
     expect(wf.combined).not.toBeNull();
     for (const f of wf.folds) expect(f.testFrom > f.trainTo).toBe(true);
   });
 
-  it("blocks strategies whose data is missing and warns about survivorship bias", () => {
-    const qv = STRATEGIES.find((s) => s.id === "quality-value")!;
-    const noFund = { ...DATA, fundamentals: null };
-    expect(readiness(qv, mergeParams(qv), noFund).blocked).toMatch(/fundamentals/);
-    const undated = { ...DATA, fundamentals: fundamentalsTable([{ symbol: "S1", published: null, fiscalYear: 2024, roe: 20, debtToEquity: 0.1, operatingCashFlow: 1, epsTtm: 1 }]) };
-    expect(readiness(qv, mergeParams(qv), undated).blocked).toMatch(/published date/);
-    const pead = STRATEGIES.find((s) => s.id === "post-earnings-drift")!;
-    expect(readiness(pead, mergeParams(pead), { ...DATA, results: null }).blocked).toMatch(/results_calendar/);
+  it("warns about survivorship bias and runs momentum on prices only without point-in-time fundamentals", () => {
     expect(readiness(def, params, DATA).warnings.join(" ")).toMatch(/survivorship/);
+    const withFund = mergeParams(def, TEST_PARAMS[def.id], { useFundamentals: true });
+    expect(readiness(def, withFund, { ...DATA, fundamentals: null }).warnings.join(" ")).toMatch(/price-only/);
+    const undated = { ...DATA, fundamentals: fundamentalsTable([{ symbol: "S1", published: null, fiscalYear: 2024, roe: 20, debtToEquity: 0.1, operatingCashFlow: 1, epsTtm: 1, revenue: null, netProfit: null }]) };
+    expect(readiness(def, withFund, undated).warnings.join(" ")).toMatch(/look-ahead/);
+    expect(readiness(def, withFund, undated).blocked).toBeNull();
+  });
+
+  it("reports profit factor, holding period, gross return, yearly and monthly returns and the NIFTY 50 benchmark", () => {
+    const { fromD, toD } = rangeFor(DATA, 2);
+    const r = runRange(cfg, DATA, [{ def, params }], fromD, toD, 1_000_000);
+    expect(r.metrics.grossReturnPct).toBeGreaterThan(r.metrics.totalReturnPct);
+    expect(r.metrics.avgHoldingDays).toBeGreaterThan(0);
+    expect(r.yearly.length).toBeGreaterThanOrEqual(2);
+    expect(r.monthly.length).toBeGreaterThan(20);
+    const compounded = r.yearly.reduce((a, y) => a * (1 + y.returnPct / 100), 1);
+    expect((compounded - 1) * 100).toBeCloseTo(r.metrics.totalReturnPct, 0);
+    const b = benchmarkFor(cfg, DATA, fromD, toD)!;
+    expect(b.name).toBe("NIFTY 50");
+    expect(b.totalReturnPct).toBeCloseTo((DATA.index.c[DATA.indexLast[toD]] / DATA.index.c[DATA.indexLast[fromD]] - 1) * 100, 1);
   });
 });
