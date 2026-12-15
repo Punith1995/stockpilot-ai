@@ -5,7 +5,7 @@
  */
 import type { IndexLists, Group } from "../signals/index-lists.js";
 import { AppError } from "../utils/errors.js";
-import { checkSettings, deepMerge, loadEngineConfig, parseEngineConfig, settingsPatchSchema, type EngineConfig, type SettingsPatch, type StrategyId } from "./config.js";
+import { checkSettings, deepMerge, loadEngineConfig, parseEngineConfig, settingsPatchSchema, STRATEGY_IDS, type EngineConfig, type SettingsPatch, type StrategyId } from "./config.js";
 import {
   buildUniverse, parseConstituentsHistory, parseFundamentals, readDataFile,
   type DataFileKind, type MembershipRow,
@@ -147,7 +147,7 @@ export class Engine {
     const f = file as { settings?: unknown; strategyParams?: Record<string, Record<string, unknown>> };
     const prevOverrides = this.overrides, prevCurrent = this.current, prevEdits = new Map(this.edits);
     try {
-      if (f.settings) { this.overrides = {}; this.current = this.base; this.applySettings(f.settings); }
+      if (f.settings) { this.overrides = {}; this.current = this.base; this.applySettings(withoutRetiredStrategies(f.settings)); }
       for (const [id, p] of Object.entries(f.strategyParams ?? {})) {
         if (!strategyById(id)) continue; // a strategy from an older version of the app
         this.setParams(id, p);
@@ -509,6 +509,15 @@ const isoDay = (iso: string) => {
   if (!Number.isFinite(ms)) throw new AppError(400, "BAD_DATE", `Bad date ${iso}`);
   return Math.floor(ms / 86_400_000);
 };
+
+/** A file from an older version may name strategies that no longer exist (e.g. trend-breakout): leave those out. */
+function withoutRetiredStrategies(settings: unknown): unknown {
+  if (!settings || typeof settings !== "object") return settings;
+  const s = settings as { strategyControl?: Record<string, unknown> };
+  if (!s.strategyControl || typeof s.strategyControl !== "object") return settings;
+  const known = Object.fromEntries(Object.entries(s.strategyControl).filter(([id]) => (STRATEGY_IDS as string[]).includes(id)));
+  return { ...s, strategyControl: known };
+}
 
 function missingNote(kind: DataFileKind): string {
   if (kind === "constituents") return "Not supplied: backtests use today's index lists for every year (survivorship bias: past results look better than they were).";

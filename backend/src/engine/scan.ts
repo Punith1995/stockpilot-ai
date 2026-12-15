@@ -159,11 +159,13 @@ export function runScan(cfg: EngineConfig, data: Dataset, strategies: ScanInput[
 
   const signals: ScanSignal[] = [];
   const keys = new Set<string>();
+  // a strategy with its own alert window (e.g. "crossed within 3 candles") keeps its alerts fresh that long
+  const freshFor = new Map(runnable.map((i) => [i.def.id, Math.max(lookback, i.def.alertWindow?.(i.params) ?? 0)]));
   const push = (x: Omit<ScanSignal, "key" | "fresh" | "failed"> & { failed?: Check[] }) => {
     const key = `${x.strategyId}|${x.symbol}|${x.day}|${x.type}`;
     if (keys.has(key)) return;
     keys.add(key);
-    signals.push({ ...x, key, fresh: x.barsAgo < lookback, failed: x.failed ?? x.checks.filter((c) => !c.pass) });
+    signals.push({ ...x, key, fresh: x.barsAgo < (freshFor.get(x.strategyId) ?? lookback), failed: x.failed ?? x.checks.filter((c) => !c.pass) });
   };
   const markers = new Map<string, MarkerRec[]>();
   const mark = (sym: string, m: MarkerRec) => { const a = markers.get(sym); if (a) a.push(m); else markers.set(sym, [m]); };

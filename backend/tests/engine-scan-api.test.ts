@@ -50,7 +50,7 @@ async function lists(symbols: string[]): Promise<IndexLists> {
   return l;
 }
 
-const NO_LIQ = { strategies: { "multi-factor-momentum": { minTradedValueCr: 0 }, "trend-breakout": { minTradedValueCr: 0, rsMin: 50, volMult: 1.2 }, "ema-pullback": { minTradedValueCr: 0 } } };
+const NO_LIQ = { strategies: { "multi-factor-momentum": { minTradedValueCr: 0 }, "ema-crossover": { minTradedValueCr: 0 }, "ema-pullback": { minTradedValueCr: 0 } } };
 
 describe("daily scan", () => {
   it("replays the enabled strategies together and reports BUY, EXIT and WATCH alerts, positions, exposure, ranking and stock rows", async () => {
@@ -62,7 +62,7 @@ describe("daily scan", () => {
     const s = engine.scan!;
     expect(s.lastDay).toBe(end);
     expect(s.regime!.maPeriod).toBe(200);
-    expect(s.strategies.map((x) => x.id)).toEqual(["multi-factor-momentum", "trend-breakout", "ema-pullback"]);
+    expect(s.strategies.map((x) => x.id)).toEqual(["multi-factor-momentum", "ema-crossover", "ema-pullback"]);
     expect(s.strategies.map((x) => x.capitalShare)).toEqual([0.5, 0.25, 0.25]);
     expect(s.signals.length).toBeGreaterThan(0);
     for (const x of s.signals) {
@@ -83,8 +83,9 @@ describe("daily scan", () => {
     const weekly = await engine.chart("AAA", "1W");
     expect(weekly.candles.length).toBeGreaterThan(50);
     const report = await engine.stock("AAA");
-    expect(report.strategies.map((x) => x.strategyId)).toEqual(["multi-factor-momentum", "trend-breakout", "ema-pullback"]);
-    expect(report.strategies[1].checks.length).toBeGreaterThan(5);
+    expect(report.strategies.map((x) => x.strategyId)).toEqual(["multi-factor-momentum", "ema-crossover", "ema-pullback"]);
+    expect(report.strategies[1].checks.length).toBeGreaterThanOrEqual(3);
+    expect(report.strategies[2].checks.length).toBeGreaterThan(5);
     expect(report.momentum).not.toBeNull();
   });
 
@@ -175,7 +176,7 @@ describe("API", () => {
 
   it("lists exactly the three strategies, each enabled with its capital share", async () => {
     const res = await request(app).get("/api/v1/engine/strategies");
-    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["multi-factor-momentum", "trend-breakout", "ema-pullback"]);
+    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["multi-factor-momentum", "ema-crossover", "ema-pullback"]);
     expect(res.body.items.map((s: { capitalPct: number }) => s.capitalPct)).toEqual([50, 25, 25]);
     expect(res.body.items.every((s: { enabled: boolean }) => s.enabled)).toBe(true);
   });
@@ -189,7 +190,7 @@ describe("API", () => {
   });
 
   it("validates and applies settings, exports them and imports them back", async () => {
-    const bad = await request(app).put("/api/v1/engine/settings").set(H).send({ strategyControl: { "trend-breakout": { capitalPct: 60 } } });
+    const bad = await request(app).put("/api/v1/engine/settings").set(H).send({ strategyControl: { "ema-crossover": { capitalPct: 60 } } });
     expect(bad.status).toBe(400);
     expect(bad.body.error.message).toMatch(/100%/);
     expect((await request(app).put("/api/v1/engine/settings").set(H).send({ risk: { riskPerTradePct: 50 } })).status).toBe(400);
@@ -210,6 +211,9 @@ describe("API", () => {
     expect(back.body.settings.universes.small).toBe(false);
     const ema = (await request(app).get("/api/v1/engine/strategies")).body.items.find((x: { id: string }) => x.id === "ema-pullback");
     expect(ema.params.rsiMin).toBe(55);
+    // a file from before the change still imports: the retired trend-breakout entry is left out
+    const old = { ...file, settings: { ...file.settings, strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "trend-breakout": { enabled: true, capitalPct: 25 }, "ema-pullback": { enabled: true, capitalPct: 25 } } }, strategyParams: { ...file.strategyParams, "trend-breakout": { rsMin: 80 } } };
+    expect((await request(app).post("/api/v1/engine/settings/import").set(H).send(old)).status).toBe(200);
     await request(app).delete("/api/v1/engine/settings").set(H);
   });
 

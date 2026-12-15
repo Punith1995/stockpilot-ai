@@ -10,7 +10,7 @@ signals here and trade in your broker app. No options, futures or intraday tradi
 1. Each trading day, log in to Kite on the Settings page (Zerodha ends every session around 6 am).
 2. After the close, press **Scan now** on the Dashboard or Signals page. The three strategies are run
    together over NIFTY 100, Midcap 150 and Smallcap 250 (switch lists on or off in Settings), and the app
-   lists fresh BUY, EXIT and WATCH signals from the last 2 completed daily candles, each with entry, stop,
+   lists fresh BUY, EXIT and WATCH signals from the last 2 completed daily candles (3 for the EMA crossover), each with entry, stop,
    targets, suggested quantity, capital, maximum loss, reward to risk, score, and the conditions that
    passed or failed.
 3. Once, and again every few months: load 11 years of history on the Backtest page, then **Compare all
@@ -20,7 +20,7 @@ signals here and trade in your broker app. No options, futures or intraday tradi
 | # | Strategy | Holding | Entry | Exit |
 |---|---|---|---|---|
 | 1 | Multi-factor momentum (monthly portfolio) | 1 to 6 months | Close above the 50 and 200-day SMAs, 50 above 200, 200 rising, stronger than NIFTY 50, positive momentum, enough liquidity; ranked by a composite of 6 and 12-month momentum (last month left out), relative strength, volatility-adjusted momentum and trend strength (plus an optional point-in-time fundamentals score). The top 25 are held at equal weight. | Rank outside the top 40, momentum turns negative, a close below the 50-day SMA, or the 20% trailing stop. |
-| 2 | Trend template breakout | 1 to 3 months | Close above the 50, 150 and 200-day SMAs (50 > 150 > 200, 200 rising), within 25% of the 52-week high, relative strength in the top 30%, then a close above the previous 20-day high on 1.5× the 50-day volume. Optional confirmations: ADX, RSI 55 to 75, MACD histogram, sector strength. | Stop 2 ATR below entry (trades needing more than 8% are rejected, or capped if you choose), a close below the 20-day SMA, a broken trend, an optional trailing stop, or about 3 months. |
+| 2 | EMA crossover (alert) | a few days to 2 months | The 9 EMA crosses above the 21 EMA today, 1 or 2 candles ago, or the 20 EMA crosses above the 50 EMA within the last 3 candles, with the faster EMA still above. One alert per cross. Optional filters: close above the 200-day SMA, volume above average. | Stop 2 ATR below entry (a stop more than 8% away rejects the trade). Half at 2R (stop to breakeven), the rest at 3R. Also when the same EMA pair crosses back down. |
 | 3 | EMA trend pullback | 1 week to 3 months | Weekly close above a rising weekly 20 EMA (complete weeks only), daily 20 EMA above a rising 50 EMA, close above the 200-day SMA, RSI above 50; then a 9/21 EMA bullish crossover (RSI 50 to 70, volume above average) or a pullback to the 20 EMA that closes back above it on a bullish reversal candle. | Stop: the higher of 2 ATR and the last confirmed swing low (max 8% risk). Half at 2R (stop to breakeven), the rest at 3R or a trailing stop. Also the 9 EMA falling below the 21 EMA, a close below the 50 EMA with a falling 20 EMA, or a bearish weekly trend. |
 
 Every parameter is editable on the Settings or Backtest page, and each strategy can be switched off.

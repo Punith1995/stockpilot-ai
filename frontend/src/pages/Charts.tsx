@@ -23,7 +23,7 @@ const PANES: Record<PaneKey, string> = { rsi: "RSI 14", macd: "MACD", adx: "ADX 
 const DEFAULTS: Record<string, { overlays: Overlay[]; panes: PaneKey[] }> = {
   all: { overlays: ["ema9", "ema21", "sma50", "sma200"], panes: ["rsi", "macd"] },
   "multi-factor-momentum": { overlays: ["sma50", "sma200"], panes: ["rsi"] },
-  "trend-breakout": { overlays: ["sma20", "sma50", "sma150", "sma200"], panes: ["adx", "rsi", "macd"] },
+  "ema-crossover": { overlays: ["ema9", "ema21", "ema20", "ema50"], panes: ["rsi", "macd"] },
   "ema-pullback": { overlays: ["ema9", "ema20", "ema21", "ema50", "sma200"], panes: ["rsi", "atr"] },
 };
 const narrow = () => typeof window !== "undefined" && window.innerWidth < 640;

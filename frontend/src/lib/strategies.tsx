@@ -3,10 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { Leaderboard, RankRow, ScanResponse, Strategy } from "../types";
 
-export const SHORT: Record<string, string> = { "multi-factor-momentum": "MOM", "trend-breakout": "BRK", "ema-pullback": "EMA" };
-export const COLOR: Record<string, string> = { "multi-factor-momentum": "#6E9BF5", "trend-breakout": "#B49CF5", "ema-pullback": "#4FC3D9" };
-export const ORDER = ["multi-factor-momentum", "trend-breakout", "ema-pullback"];
-export const HOLDING: Record<string, string> = { "multi-factor-momentum": "1 to 6 months", "trend-breakout": "1 to 3 months", "ema-pullback": "1 week to 3 months" };
+export const SHORT: Record<string, string> = { "multi-factor-momentum": "MOM", "ema-crossover": "CROSS", "ema-pullback": "PULL" };
+export const COLOR: Record<string, string> = { "multi-factor-momentum": "#6E9BF5", "ema-crossover": "#B49CF5", "ema-pullback": "#4FC3D9" };
+export const ORDER = ["multi-factor-momentum", "ema-crossover", "ema-pullback"];
+export const HOLDING: Record<string, string> = { "multi-factor-momentum": "1 to 6 months", "ema-crossover": "a few days to 2 months", "ema-pullback": "1 week to 3 months" };
 
 export const useStrategies = () => useQuery({ queryKey: ["strategies"], queryFn: () => api<{ items: Strategy[]; note: string }>("/engine/strategies") });
 

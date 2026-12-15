@@ -136,7 +136,7 @@ function RunForm({ onRun }: { onRun: (id: string) => void }) {
   const strategies = useStrategies();
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingsResponse>("/engine/settings") });
   const items = useMemo(() => [...(strategies.data?.items ?? [])].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id)), [strategies.data]);
-  const [pick, setPick] = useState<string>("trend-breakout");
+  const [pick, setPick] = useState<string>("ema-crossover");
   const [groups, setGroups] = useState<Group[]>(["large", "mid", "small"]);
   const [capital, setCapital] = useState<string>("");
   const [period, setPeriod] = useState<"years" | "dates">("years");

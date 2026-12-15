@@ -5,7 +5,7 @@
  * Two kinds:
  *  - portfolio: on rebalance days, target weights for the whole holding list (multi-factor momentum),
  *    plus optional daily exits between rebalances
- *  - swing: per-stock entry and exit rules checked every day (trend breakout, EMA pullback)
+ *  - swing: per-stock entry and exit rules checked every day (EMA crossover, EMA pullback)
  *
  * Every strategy can also explain itself for one stock: the conditions it checked, whether they
  * passed, and whether the stock is a BUY or only worth watching.
@@ -48,6 +48,8 @@ export interface StrategyDef<P extends Params = Params> {
   generateSignals(ctx: StrategyCtx<P>): Signal[];
   /** Portfolio strategies: SELL signals for holdings on days between rebalances. */
   dailyExits?(ctx: StrategyCtx<P>): Signal[];
+  /** Candles a BUY stays a fresh alert, when the strategy's own window is longer than the scan's. */
+  alertWindow?(params: P): number;
   /** The strategy's view of one stock at day d (for WATCH alerts, stock pages and explanations). */
   explain?(ctx: StrategyCtx<P>, symbol: string): Evaluation | null;
 }
