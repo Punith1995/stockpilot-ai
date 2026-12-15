@@ -3,7 +3,8 @@
  *
  * Weekly trend (complete weeks only): weekly close above the weekly 20 EMA, and that EMA rising.
  * Daily trend: 20 EMA above 50 EMA, 50 EMA rising, close above the 200-day SMA, RSI(14) above 50,
- * enough liquidity.
+ * enough liquidity, and (default) a leader: stronger than NIFTY 50 over 6 months, the quality that
+ * makes the momentum strategy work.
  * Entry A, crossover: the 9 EMA crosses above the 21 EMA, RSI(14) between 50 and 70, volume above
  * the 20-day average (× volMult).
  * Entry B, pullback: price came back to the 20 (or 21) EMA within the tolerance in the last few
@@ -36,6 +37,7 @@ export const EMA_PULLBACK_DEFAULTS = {
   tolPct: 1.5,
   pullbackBars: 3, // the touch may be today or in the previous 2 candles
   minTradedValueCr: 5,
+  leadersOnly: true, // stronger than NIFTY 50 over 6 months
   stopAtr: 2,
   swingLowBars: 15,
   maxRiskPct: 8,
@@ -62,7 +64,7 @@ export function lastSwingLow(b: Bars, i: number, bars: number): number | null {
 export const emaPullback = swingStrategy<EP, ES>({
   id: "ema-pullback",
   name: "EMA trend pullback",
-  summary: "Daily, in a weekly uptrend (weekly close above a rising weekly 20 EMA) with the 20 EMA above a rising 50 EMA, close above the 200-day SMA and RSI above 50. Buy a 9/21 EMA bullish crossover (RSI 50 to 70, volume above average), or a pullback to the 20 EMA that closes back above it on a bullish reversal candle. Stop: the higher of 2 ATR and the last swing low (max 8%). Half at 2R, rest at 3R or a trailing stop. Sell when the 9 EMA falls below the 21 EMA, on a close below the 50 EMA with a falling 20 EMA, or when the weekly trend turns bearish.",
+  summary: "Daily, in leaders (stronger than NIFTY 50) in a weekly uptrend (weekly close above a rising weekly 20 EMA) with the 20 EMA above a rising 50 EMA, close above the 200-day SMA and RSI above 50. Buy a 9/21 EMA bullish crossover (RSI 50 to 70, volume above average), or a pullback to the 20 EMA that closes back above it on a bullish reversal candle. Stop: the higher of 2 ATR and the last swing low (max 8%). Half at 2R, rest at 3R or a trailing stop. Sell when the 9 EMA falls below the 21 EMA, on a close below the 50 EMA with a falling 20 EMA, or when the weekly trend turns bearish.",
   defaults: EMA_PULLBACK_DEFAULTS,
   choices: { entryMethod: ["both", "crossover", "pullback"], pullbackEma: ["ema20", "ema21"], tolMode: ["atr", "pct"] },
   scenarios: [
@@ -72,6 +74,8 @@ export const emaPullback = swingStrategy<EP, ES>({
     { name: "Stop 1.5 ATR", params: { stopAtr: 1.5 } },
     { name: "Targets 1.5R and 2.5R", params: { target1R: 1.5, target2R: 2.5 } },
     { name: "Pullback tolerance 1 ATR", params: { tolAtr: 1 } },
+    { name: "Every stock, not only leaders", params: { leadersOnly: false } },
+    { name: "Let the rest run (no 3R target)", params: { target2R: 0 } },
   ],
   requires: {},
   universes: () => ["selected"],
@@ -97,6 +101,8 @@ export const emaPullback = swingStrategy<EP, ES>({
       { label: `RSI(14) ${fmt(s.rsi[i], 1)} above ${p.rsiMin}`, pass: s.rsi[i] > p.rsiMin, kind: "setup" },
       { label: `Traded value ₹${fmt(s.tv[i], 1)} cr a day (needs ₹${p.minTradedValueCr} cr)`, pass: s.tv[i] >= p.minTradedValueCr, kind: "setup" },
     ];
+    const rs6 = relStrength(ret(b.c, i, 126), marketCtx(ctx.data).indexRet(ctx.d, 126));
+    if (p.leadersOnly) setup.push({ label: `Stronger than NIFTY 50 over 6 months (${Number.isFinite(rs6) ? `${rs6 >= 0 ? "+" : "−"}${Math.abs(rs6 * 100).toFixed(1)}%` : "—"})`, pass: rs6 > 0, kind: "setup" });
     const volX = b.v[i] / s.volAvg[i];
     const volCheck: Check = { label: `Volume ${fmt(volX, 1)}× the 20-day average (needs above ${p.volMult}×)`, pass: volX > p.volMult, kind: "trigger" };
     const cross: Check[] = [
@@ -145,7 +151,7 @@ export const emaPullback = swingStrategy<EP, ES>({
         ? `9 EMA crossed above the 21 EMA in a weekly uptrend, RSI ${fmt(s.rsi[i], 0)}, volume ${fmt(volX, 1)}×`
         : `pulled back to the ${peName} and closed back above it on a bullish candle, RSI ${fmt(s.rsi[i], 0)}, volume ${fmt(volX, 1)}×`,
       stop: { atr: a, atrMult: p.stopAtr, ...(slValid ? { level: sl! } : {}) },
-      target: { r: p.target1R, fraction: p.partialFraction, breakeven: true, secondR: p.target2R },
+      target: { r: p.target1R, fraction: p.partialFraction, breakeven: true, ...(p.target2R > 0 ? { secondR: p.target2R } : {}) },
       tag,
       rank: Number.isFinite(rsNifty) ? Math.round(rsNifty * 1000) / 10 : 0,
     }), (cs) => {

@@ -1,23 +1,22 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { HOLDING, ORDER, rankOf, STATUS_TEXT, StrategyDot, useLeaderboard, useScan, useStrategies } from "../lib/strategies";
+import { HOLDING, ORDER, rankOf, SHORT, STATUS_TEXT, StrategyDot, useLeaderboard, useScan, useStrategies } from "../lib/strategies";
 import { AdminNote } from "../components/AdminNote";
 import { ScanControl } from "../components/ScanControl";
-import { SignalCard } from "../components/SignalCard";
 import { Chip, Empty, PageTitle, Panel, fmt, tone } from "../components/ui";
-import type { BrokerStatus, Regime, ScanResult, SettingsResponse } from "../types";
+import type { BrokerStatus, Regime, ScanResult, SettingsResponse, Signal } from "../types";
 
 export function Dashboard() {
   const scan = useScan();
   const res = scan.data?.result ?? null;
   const broker = useQuery({ queryKey: ["broker-status"], queryFn: () => api<BrokerStatus>("/broker/status") });
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingsResponse>("/engine/settings") });
-  const lb = useLeaderboard();
-  const board = lb.data?.board ?? null;
+  const board = useLeaderboard().data?.board ?? null;
   const fresh = res?.signals.filter((s) => s.fresh) ?? [];
   const count = (t: string) => fresh.filter((s) => s.type === t).length;
-  const latest = fresh.filter((s) => s.type !== "WATCH").slice(0, 4);
+  const buys = fresh.filter((s) => s.type === "BUY").sort((a, b) => a.barsAgo - b.barsAgo || ORDER.indexOf(a.strategyId) - ORDER.indexOf(b.strategyId));
+  const sells = fresh.filter((s) => s.type === "EXIT").sort((a, b) => a.barsAgo - b.barsAgo);
 
   return (
     <div>
@@ -40,19 +39,19 @@ export function Dashboard() {
 
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Stat label="Buy alerts" value={res ? count("BUY") : "—"} to="/signals?type=BUY" className="text-up" />
-        <Stat label="Exit alerts" value={res ? count("EXIT") : "—"} to="/signals?type=EXIT" className="text-down" />
+        <Stat label="Sell alerts" value={res ? count("EXIT") : "—"} to="/signals?type=EXIT" className="text-down" />
         <Stat label="Watchlist" value={res ? count("WATCH") : "—"} to="/signals?type=WATCH" className="text-gold" />
-        <Stat label="Open positions" value={res ? `${res.exposure.openPositions} of ${res.exposure.maxOpenPositions}` : "—"} />
-        <Stat label="Invested" value={res ? `${fmt.n(res.exposure.investedPct, 0)}%` : "—"} />
+        <Stat label="Open alert trades" value={res ? res.positions.length : "—"} />
+        <Stat label="Portfolio places used" value={res ? `${res.exposure.openPositions} of ${res.exposure.maxOpenPositions}` : "—"} />
         <Stat label="Risk per trade" value={settings.data ? `${settings.data.settings.risk.riskPerTradePct}%` : "—"} />
       </div>
 
-      <Panel title="Latest alerts" aside={res && <Link to="/signals" className="text-gold underline">All signals</Link>}>
-        {!res ? <Empty>No scan yet.</Empty> : !latest.length ? <Empty>No fresh buy or exit alerts. {count("WATCH") > 0 && <Link to="/signals?type=WATCH" className="text-gold underline">{count("WATCH")} stocks are on the watchlist.</Link>}</Empty> : (
-          <div className="grid gap-3 lg:grid-cols-2">{latest.map((s) => <SignalCard key={s.key} s={s} board={board} compact />)}</div>
-        )}
-      </Panel>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <AlertList kind="BUY" list={buys} res={res} watch={count("WATCH")} />
+        <AlertList kind="EXIT" list={sells} res={res} watch={0} />
+      </div>
 
+      <div className="mt-4"><AlertTrades res={res} /></div>
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <StrategyOverview res={res} />
         <TopRanked res={res} />
@@ -61,6 +60,77 @@ export function Dashboard() {
       {res && res.warnings.length > 0 && <ul className="mt-4 list-disc space-y-1 pl-5 text-xs text-dim">{res.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
       {!board && <p className="mt-4 text-xs text-muted">The strategies are not ranked yet. <Link to="/backtest" className="text-gold underline">Rank them on real history</Link> to see which has held up best out of sample.</p>}
     </div>
+  );
+}
+
+const when = (s: Signal) => (s.barsAgo === 0 ? "Today" : s.barsAgo === 1 ? "Yesterday" : fmt.date(s.date));
+
+/** Every fresh buy or sell alert, one line each, newest first. */
+function AlertList({ kind, list, res, watch }: { kind: "BUY" | "EXIT"; list: Signal[]; res: ScanResult | null; watch: number }) {
+  const buy = kind === "BUY";
+  return (
+    <Panel title={buy ? "Buy alerts" : "Sell alerts"} aside={res && <Link to={`/signals?type=${kind}`} className="text-gold underline">Details</Link>}>
+      {!res ? <Empty>No scan yet.</Empty> : !list.length ? (
+        <Empty>{buy ? <>No new buy alerts from the last scan. {watch > 0 && <Link to="/signals?type=WATCH" className="text-gold underline">{watch} stocks are close and on the watchlist.</Link>}</> : "Nothing to sell: no stop, target or exit rule was hit."}</Empty>
+      ) : (
+        <ul className="-mx-4 divide-y divide-line sm:-mx-5">
+          {list.map((s) => (
+            <li key={s.key} className="px-4 py-2.5 sm:px-5">
+              <div className="flex items-baseline justify-between gap-3">
+                <Link to={`/charts?symbol=${s.symbol}&strategy=${s.strategyId}`} className="min-w-0 hover:text-gold">
+                  <span className="font-semibold">{s.symbol}</span>
+                  <span className="ml-2 inline-flex items-center gap-1 text-xs text-muted"><StrategyDot id={s.strategyId} />{SHORT[s.strategyId] ?? s.strategyName}{s.tag ? `, ${s.tag}` : ""}</span>
+                </Link>
+                <span className="shrink-0 text-[11px] text-dim">{when(s)}</span>
+              </div>
+              {buy ? (
+                <dl className="tnum mt-1 grid grid-cols-4 gap-2 text-xs">
+                  <div><dt className="text-dim">Buy near</dt><dd>₹{fmt.inr(s.levels?.entry)}</dd></div>
+                  <div><dt className="text-dim">Stop</dt><dd className="text-down">₹{fmt.inr(s.levels?.stop)}</dd></div>
+                  <div><dt className="text-dim">Target</dt><dd className="text-up">{s.levels?.target1 != null ? `₹${fmt.inr(s.levels.target1)}` : "Trailing"}</dd></div>
+                  <div><dt className="text-dim">Qty</dt><dd className="font-semibold">{s.sizing ? s.sizing.qty.toLocaleString("en-IN") : "—"}</dd></div>
+                </dl>
+              ) : (
+                <div className="mt-1 text-xs">
+                  <p><span className="font-semibold text-down">Sell{s.remainingQty ? ` ${s.remainingQty.toLocaleString("en-IN")}` : ""} at the next open</span><span className="tnum text-muted">, last close ₹{fmt.inr(s.close)}</span></p>
+                  <p className="text-muted">{s.reason.charAt(0).toUpperCase() + s.reason.slice(1)}.</p>
+                </div>
+              )}
+              {buy && s.note && <p className="mt-1 text-[11px] text-gold">{s.note}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+/** Trades the alerts opened and that are still running, with today's stop. */
+function AlertTrades({ res }: { res: ScanResult | null }) {
+  const rows = [...(res?.positions ?? [])].sort((a, b) => b.entryDate.localeCompare(a.entryDate));
+  return (
+    <Panel title="Open trades from alerts" aside={res && `${rows.length} open`}>
+      <p className="mb-3 text-xs text-muted">Every buy alert of the last year that has not been sold yet, as if you took each one. The stop shown is today's: it moves up to break-even after target 1 and then trails. Sell when a sell alert appears.</p>
+      {!res ? <Empty>No scan yet.</Empty> : !rows.length ? <Empty>No open trades.</Empty> : (
+        <div className="-mx-4 overflow-x-auto sm:-mx-5">
+          <table className="narrow tnum w-full min-w-[680px] text-sm">
+            <thead className="text-left text-xs text-muted"><tr>{["Stock", "Strategy", "Bought", "Entry", "Close", "Gain", "Stop now", "Target"].map((h) => <th key={h} className="px-3 pb-2 font-medium first:pl-4 sm:first:pl-5">{h}</th>)}</tr></thead>
+            <tbody>{rows.map((p) => (
+              <tr key={`${p.strategyId}-${p.symbol}`} className="border-t border-line">
+                <td className="py-2 pl-4 pr-3 font-semibold sm:pl-5"><Link to={`/charts?symbol=${p.symbol}&strategy=${p.strategyId}`} className="hover:text-gold">{p.symbol}</Link></td>
+                <td className="whitespace-nowrap px-3 py-2"><span className="inline-flex items-center gap-1.5 text-muted"><StrategyDot id={p.strategyId} />{SHORT[p.strategyId] ?? p.strategyName}</span></td>
+                <td className="whitespace-nowrap px-3 py-2 text-muted">{fmt.date(p.entryDate)}, {p.daysHeld}d</td>
+                <td className="px-3 py-2">{fmt.inr(p.entry)}</td>
+                <td className="px-3 py-2">{fmt.inr(p.close)}</td>
+                <td className={`px-3 py-2 font-semibold ${tone(p.pnlPct)}`}>{fmt.pct(p.pnlPct, 1)}</td>
+                <td className="px-3 py-2 text-down">{fmt.inr(p.stop)}</td>
+                <td className="px-3 py-2 text-up">{p.target1 != null ? fmt.inr(p.target1) : <span className="text-muted">Trailing</span>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
   );
 }
 
@@ -103,7 +173,7 @@ function StrategyOverview({ res }: { res: ScanResult | null }) {
                 <span className="flex min-w-0 items-center gap-2 font-semibold"><StrategyDot id={s.id} size={9} /><span className="truncate">{s.number}. {s.name}</span></span>
                 {s.enabled ? <Chip tone="line">{s.capitalPct}% of capital</Chip> : <Chip tone="muted">Off</Chip>}
               </div>
-              <div className="mt-1 text-xs text-muted">Holds {HOLDING[s.id]}{ex ? `, ${ex.positions} open (${fmt.n(ex.pct, 0)}% invested)` : ""}.</div>
+              <div className="mt-1 text-xs text-muted">Holds {HOLDING[s.id]}.{ex ? ` Portfolio: ${ex.positions} of ${ex.places} places, ${fmt.n(ex.pct, 0)}% invested.` : ""}</div>
               {s.enabled && res && (
                 <div className="tnum mt-1.5 flex flex-wrap gap-3 text-xs">
                   <span className="text-up">{sig.filter((x) => x.type === "BUY").length} buy</span>
@@ -127,13 +197,13 @@ function StrategyOverview({ res }: { res: ScanResult | null }) {
 function Positions({ res }: { res: ScanResult | null }) {
   const ex = res?.exposure;
   return (
-    <Panel title="Simulated portfolio" aside={ex && `₹${fmt.inr(ex.equity, 0)} value, ₹${fmt.inr(ex.cash, 0)} cash`}>
-      <p className="mb-3 text-xs text-muted">What the three strategies would hold if every signal of the last year had been taken with your capital and limits. Use it to check exposure; your own broker holdings may differ.</p>
-      {!res ? <Empty>No scan yet.</Empty> : !res.positions.length ? <Empty>No open positions.</Empty> : (
+    <Panel title="Portfolio within your limits" aside={ex && `₹${fmt.inr(ex.equity, 0)} value, ₹${fmt.inr(ex.cash, 0)} cash`}>
+      <p className="mb-3 text-xs text-muted">What you would hold with your capital and limits ({ex?.maxOpenPositions ?? "—"} places, shared between the strategies by capital). Alerts above are never hidden by these limits; a buy alert only gets a note when its places are full.</p>
+      {!res ? <Empty>No scan yet.</Empty> : !res.portfolioPositions.length ? <Empty>No open positions.</Empty> : (
         <div className="-mx-4 overflow-x-auto sm:-mx-5">
           <table className="narrow tnum w-full min-w-[620px] text-sm">
             <thead className="text-left text-xs text-muted"><tr>{["Stock", "Strategy", "Qty", "Entry", "Close", "Gain", "Stop", "Value"].map((h) => <th key={h} className="px-4 pb-2 font-medium sm:px-5">{h}</th>)}</tr></thead>
-            <tbody>{[...res.positions].sort((a, b) => b.value - a.value).map((p) => (
+            <tbody>{[...res.portfolioPositions].sort((a, b) => b.value - a.value).map((p) => (
               <tr key={`${p.strategyId}-${p.symbol}`} className="border-t border-line">
                 <td className="px-4 py-2 font-semibold sm:px-5"><Link to={`/charts?symbol=${p.symbol}&strategy=${p.strategyId}`} className="hover:text-gold">{p.symbol}</Link></td>
                 <td className="whitespace-nowrap px-4 py-2 sm:px-5"><span className="inline-flex items-center gap-1.5 text-muted"><StrategyDot id={p.strategyId} />{p.strategyName}</span></td>

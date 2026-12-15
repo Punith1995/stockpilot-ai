@@ -62,8 +62,9 @@ function Report({ symbol, onClose }: { symbol: string; onClose: () => void }) {
 
           {fresh.length > 0 && <div className="grid gap-3 lg:grid-cols-2">{fresh.map((s) => <SignalCard key={s.key} s={s} board={board} />)}</div>}
           {r.positions.map((p) => (
-            <p key={p.strategyId} className="text-sm"><Chip tone="line">Holding</Chip> <span className="font-semibold">{p.strategyName}</span> <span className="tnum text-muted">since {fmt.date(p.entryDate)} at {fmt.inr(p.entry)}, <span className={tone(p.pnlPct)}>{fmt.pct(p.pnlPct, 1)}</span>, stop {fmt.inr(p.stop)} (simulated)</span></p>
+            <p key={p.strategyId} className="text-sm"><Chip tone="line">Open trade</Chip> <span className="font-semibold">{p.strategyName}</span> <span className="tnum text-muted">bought {fmt.date(p.entryDate)} at {fmt.inr(p.entry)}, <span className={tone(p.pnlPct)}>{fmt.pct(p.pnlPct, 1)}</span>, stop now {fmt.inr(p.stop)}</span></p>
           ))}
+          <p className="text-sm"><Link to={`/charts?symbol=${encodeURIComponent(symbol)}`} className="text-gold underline">Open the chart</Link> <span className="text-dim">or</span> <Link to={`/backtest?symbol=${encodeURIComponent(symbol)}`} className="text-gold underline">backtest {symbol}</Link></p>
 
           <div>
             <h3 className="mb-2 text-sm font-semibold">Strategy eligibility today</h3>

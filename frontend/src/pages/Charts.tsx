@@ -78,6 +78,7 @@ export function Charts() {
           {ORDER.map((id, k) => <option key={id} value={id}>{k + 1}. {d?.names[id] ?? SHORT[id]}</option>)}
         </Select>
         <Seg<"1D" | "1W"> label="Timeframe" value={tf} onChange={(v) => set("tf", v)} options={[{ value: "1D", label: "Daily" }, { value: "1W", label: "Weekly" }]} />
+        <Link to={`/backtest?symbol=${encodeURIComponent(symbol)}${strategy !== "all" ? `&strategy=${strategy}` : ""}`} className="text-sm text-gold underline">Backtest {symbol}</Link>
       </div>
       <ErrorLine error={q.error} />
 

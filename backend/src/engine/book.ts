@@ -76,7 +76,12 @@ export class Book {
     if (portfolios.length > 1) throw new Error("A book can hold at most one portfolio strategy");
     for (const s of strategies) this.preps.set(s.def.id, opts.preps?.get(s.def.id) ?? s.def.prepare(data, s.params));
     this.indexMa = sma(data.index.c, cfg.risk.regimeFilter.maPeriod);
+    this.slots = splitSlots(cfg.risk.maxOpenPositions, strategies.map((s) => ({ id: s.def.id, share: s.capitalShare ?? 1 })));
   }
+
+  /** Position places per strategy: the open-position limit split by capital share, so no strategy crowds out the others. */
+  private slots: Map<string, number>;
+  slotsFor(strategyId: string): number { return this.slots.get(strategyId) ?? this.cfg.risk.maxOpenPositions; }
 
   /** Runs every calendar day in [fromD, toD]. */
   run(fromD: number, toD: number): void {
@@ -236,6 +241,7 @@ export class Book {
       const skip = (why: string) => this.log(day, "SKIP", `Entry skipped: ${why}`, o.strategyId, sym);
       if (this.state.positions.some((p) => p.symbol === sym)) { skip("already held in this book"); continue; }
       if (openCount >= this.cfg.risk.maxOpenPositions) { skip(`max ${this.cfg.risk.maxOpenPositions} open positions`); continue; }
+      if (this.state.positions.filter((p) => p.strategyId === o.strategyId).length >= this.slotsFor(o.strategyId)) { skip(`this strategy's ${this.slotsFor(o.strategyId)} position places are full`); continue; }
       if (barToday(this.data, sym, d) < 0) { skip("no trading on the fill day"); continue; }
       const open = this.price(sym, d, "o");
       if (o.signal.maxEntryPrice != null && open > o.signal.maxEntryPrice) { skip(`opened at ${open.toFixed(2)}, above the limit ${o.signal.maxEntryPrice.toFixed(2)}`); continue; }
@@ -380,7 +386,7 @@ export class Book {
     const id = inst.def.id;
     const weights = portfolioWeights(this.cfg, sigs, {
       share: this.shareOf(id),
-      slots: this.cfg.risk.maxOpenPositions - this.state.positions.filter((p) => p.strategyId !== id).length,
+      slots: Math.min(this.slotsFor(id), this.cfg.risk.maxOpenPositions - this.state.positions.filter((p) => p.strategyId !== id).length),
       held: new Set(this.state.positions.filter((p) => p.strategyId === id).map((p) => p.symbol)),
       takenByOthers: new Set(this.state.positions.filter((p) => p.strategyId !== id).map((p) => p.symbol)),
       regime,
@@ -437,6 +443,24 @@ export class Book {
   sectorExposure(sector: string | null, d: number): number { return this.sectorValue(sector, d); }
   equityAt(d: number): number { return this.equity(d, "c"); }
   sector(s: string): string | null { return this.sectorOf(s); }
+}
+
+/**
+ * Splits the open-position limit between strategies by capital share (largest remainder, at least 1 each).
+ * A strategy running alone gets the whole limit.
+ */
+export function splitSlots(max: number, list: { id: string; share: number }[]): Map<string, number> {
+  if (list.length <= 1) return new Map(list.map((x) => [x.id, max]));
+  const total = list.reduce((a, x) => a + Math.max(0, x.share), 0) || 1;
+  const raw = list.map((x) => ({ id: x.id, v: (max * Math.max(0, x.share)) / total }));
+  const out = new Map(raw.map((x) => [x.id, Math.max(1, Math.floor(x.v))]));
+  let left = max - [...out.values()].reduce((a, v) => a + v, 0);
+  for (const x of [...raw].sort((a, b) => (b.v - Math.floor(b.v)) - (a.v - Math.floor(a.v)))) {
+    if (left <= 0) break;
+    out.set(x.id, out.get(x.id)! + 1);
+    left--;
+  }
+  return out;
 }
 
 /**

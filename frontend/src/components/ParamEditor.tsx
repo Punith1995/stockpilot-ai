@@ -15,9 +15,9 @@ const WORDS: Record<string, string> = {
   use9x21: "Alert on the 9 EMA crossing above the 21 EMA", window9x21: "9/21 cross within (candles, today included)", use20x50: "Alert on the 20 EMA crossing above the 50 EMA",
   window20x50: "20/50 cross within (candles, today included)", trendFilter: "Trend filter", exitRule: "Sell when", nearPct: "Watch when the gap is under %",
   volMult: "Volume × 20-day average", rsiMin: "RSI minimum", rsiMax: "RSI maximum", stopAtr: "Stop (× ATR)", maxStopPct: "Max stop distance %",
-  trailAtr: "Trailing stop (× ATR)", maxHoldDays: "Max holding days (0 = none)",
+  trailAtr: "Trailing stop after target 1 (× ATR, 0 = off)", leadersOnly: "Only leaders (stronger than NIFTY 50)", maxHoldDays: "Max holding days (0 = none)",
   entryMethod: "Entry method", weeklyEma: "Weekly EMA", ema50RisingDays: "50 EMA rising over (days)", pullbackEma: "Pullback to", tolMode: "Pullback tolerance in", tolAtr: "Tolerance (× ATR)",
-  tolPct: "Tolerance %", pullbackBars: "Touch within (candles)", swingLowBars: "Swing low lookback (candles)", maxRiskPct: "Max risk %", target1R: "Target 1 (R)", target2R: "Target 2 (R)", partialFraction: "Sold at target 1 (fraction)",
+  tolPct: "Tolerance %", pullbackBars: "Touch within (candles)", swingLowBars: "Swing low lookback (candles)", maxRiskPct: "Max risk %", target1R: "Target 1 (R)", target2R: "Target 2 (R, 0 = trail the rest)", partialFraction: "Sold at target 1 (fraction)",
 };
 const CHOICE_WORDS: Record<string, string> = {
   sma50AboveSma200: "50-day SMA above 200-day", priceAboveBoth: "Price above both SMAs", none: "None", above200: "Close above the 200-day SMA",

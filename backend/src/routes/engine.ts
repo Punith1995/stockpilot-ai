@@ -127,6 +127,7 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
         strategies: s.strategies.map((x) => ({ ...x, name: nameOf(x.id), number: numberOf(x.id) })),
         signals: s.signals.map(publicSignal),
         positions: s.positions.map((x) => ({ ...x, ...tag(x.symbol), entryDate: dayToIso(x.entryDay), strategyName: nameOf(x.strategyId) })),
+        portfolioPositions: s.portfolioPositions.map((x) => ({ ...x, ...tag(x.symbol), entryDate: dayToIso(x.entryDay), strategyName: nameOf(x.strategyId) })),
         exposure: s.exposure,
         ranking: s.ranking.slice(0, 100).map((x) => ({ ...x, ...tag(x.symbol) })), rankingTotal: s.rankingTotal,
         stocks: s.stocks.map((x) => ({ ...x, ...tag(x.symbol) })),
@@ -153,6 +154,14 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
   });
 
   // ------------------------------------------------------------------ charts and stock reports
+
+  /** Search by symbol or company name (NSE lists, plus every NSE stock from Kite when logged in). */
+  r.get("/engine/symbols", async (req, res, next) => {
+    try {
+      const q = z.string().max(40).parse(req.query.q ?? "");
+      res.json({ items: await engine.searchSymbols(q) });
+    } catch (e) { next(e); }
+  });
 
   r.get("/engine/chart/:symbol", async (req, res, next) => {
     try {
@@ -183,6 +192,7 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
         from: dateParam.optional(), to: dateParam.optional(),
         capital: z.number().min(10_000).max(1e10).optional(),
         universes: groupList.optional(),
+        symbols: z.array(symbolParam).min(1).max(30).optional(),
         params: z.record(paramValues).optional(),
         analyses: z.object({ split: z.boolean().optional(), walkForward: z.boolean().optional(), sensitivity: z.boolean().optional() }).optional(),
       }).parse(req.body ?? {});

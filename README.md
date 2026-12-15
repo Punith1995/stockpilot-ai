@@ -20,8 +20,8 @@ signals here and trade in your broker app. No options, futures or intraday tradi
 | # | Strategy | Holding | Entry | Exit |
 |---|---|---|---|---|
 | 1 | Multi-factor momentum (monthly portfolio) | 1 to 6 months | Close above the 50 and 200-day SMAs, 50 above 200, 200 rising, stronger than NIFTY 50, positive momentum, enough liquidity; ranked by a composite of 6 and 12-month momentum (last month left out), relative strength, volatility-adjusted momentum and trend strength (plus an optional point-in-time fundamentals score). The top 25 are held at equal weight. | Rank outside the top 40, momentum turns negative, a close below the 50-day SMA, or the 20% trailing stop. |
-| 2 | EMA crossover (alert) | a few days to 2 months | The 9 EMA crosses above the 21 EMA today, 1 or 2 candles ago, or the 20 EMA crosses above the 50 EMA within the last 3 candles, with the faster EMA still above. One alert per cross. Optional filters: close above the 200-day SMA, volume above average. | Stop 2 ATR below entry (a stop more than 8% away rejects the trade). Half at 2R (stop to breakeven), the rest at 3R. Also when the same EMA pair crosses back down. |
-| 3 | EMA trend pullback | 1 week to 3 months | Weekly close above a rising weekly 20 EMA (complete weeks only), daily 20 EMA above a rising 50 EMA, close above the 200-day SMA, RSI above 50; then a 9/21 EMA bullish crossover (RSI 50 to 70, volume above average) or a pullback to the 20 EMA that closes back above it on a bullish reversal candle. | Stop: the higher of 2 ATR and the last confirmed swing low (max 8% risk). Half at 2R (stop to breakeven), the rest at 3R or a trailing stop. Also the 9 EMA falling below the 21 EMA, a close below the 50 EMA with a falling 20 EMA, or a bearish weekly trend. |
+| 2 | EMA crossover (alert) | a few days to 2 months | The 9 EMA crosses above the 21 EMA today, 1 or 2 candles ago, or the 20 EMA crosses above the 50 EMA within the last 3 candles, with the faster EMA still above. One alert per cross. By default only for leaders in an uptrend: close above the 200-day SMA and stronger than NIFTY 50 over 6 months (both can be switched off); optional volume filter. | Stop 2 ATR below entry (a stop more than 8% away rejects the trade). Half at 2R (stop to breakeven), the rest trails 3 ATR below the highest close so winners can run (or a fixed second target). Also when the same EMA pair crosses back down. |
+| 3 | EMA trend pullback | 1 week to 3 months | Weekly close above a rising weekly 20 EMA (complete weeks only), daily 20 EMA above a rising 50 EMA, close above the 200-day SMA, RSI above 50; then a 9/21 EMA bullish crossover (RSI 50 to 70, volume above average) or a pullback to the 20 EMA that closes back above it on a bullish reversal candle. By default only stocks stronger than NIFTY 50 over 6 months. | Stop: the higher of 2 ATR and the last confirmed swing low (max 8% risk). Half at 2R (stop to breakeven), the rest at 3R or a trailing stop. Also the 9 EMA falling below the 21 EMA, a close below the 50 EMA with a falling 20 EMA, or a bearish weekly trend. |
 
 Every parameter is editable on the Settings or Backtest page, and each strategy can be switched off.
 
@@ -31,19 +31,24 @@ of T+1 with slippage. When one candle touches both the stop and a target, the st
 through the stop fills at the open. A test cuts history at a day and checks that every strategy's
 signals up to that day are unchanged.
 
+**Alerts and the portfolio are worked out separately.** Each strategy's alerts come from that strategy
+alone, so a full portfolio never hides a buy or sell alert; a buy alert only gets a note when its places
+are full. The Dashboard also shows a portfolio within your limits.
+
 **Risk rules** (shared): risk amount = strategy capital × 1%, quantity = floor(risk ÷ (entry − stop)); at
-most 20% of capital in one stock and 25% in one sector; at most 10 open positions across all three
-strategies (momentum holdings included, so by default momentum holds its 10 best-ranked stocks; raise the
-limit in Settings for the full 25); new positions at half size when NIFTY 50 is below its 200-day SMA
-(holdings are never sold because of that filter); one strategy at a time per stock. When the strategies run
-together the capital is split 50% / 25% / 25% (editable).
+most 20% of capital in one stock and 25% in one sector; at most 10 open positions in the portfolio, split
+between the strategies by capital (5 / 3 / 2 by default; raise the limit in Settings for more); new
+positions at half size when NIFTY 50 is below its 200-day SMA (holdings are never sold because of that
+filter); one strategy at a time per stock. When the strategies run together the capital is split
+50% / 25% / 25% (editable).
 
 **Costs** (editable): Zerodha equity delivery: no brokerage, STT 0.1% on buy and sell, exchange 0.00307%,
 SEBI ₹10 per crore, stamp 0.015% on buys, GST 18% on brokerage and fees only, DP ₹15.34 per stock sold, and
 0.1% slippage per side. Checked in December 2026; re-check before relying on results.
 
-**Backtests**: up to 10 years after a year of warm-up; 70% in-sample and 30% out-of-sample, walk-forward,
-settings sensitivity, comparison of the three (ranked by out-of-sample Sharpe at a 6.5% risk-free rate; at
+**Backtests**: on the stock lists or on up to 30 chosen stocks (any NSE stock while Kite is connected);
+up to 10 years after a year of warm-up; 70% in-sample and 30% out-of-sample, walk-forward, setting
+variants side by side with their out-of-sample results and a button to use the best one, comparison of the three (ranked by out-of-sample Sharpe at a 6.5% risk-free rate; at
 least 20 trades and 3 years), NIFTY 50 as the benchmark, yearly and monthly returns, gross and net
 returns, and every trade with its stop, targets, charges and exit reason. CSV export of trades, account
 value and returns.
@@ -51,10 +56,10 @@ value and returns.
 ## Pages
 | Page | What it shows |
 |---|---|
-| Dashboard | Market status, Kite status, alert counts, latest alerts, the three strategies, top-ranked stocks, the simulated portfolio and its sector exposure |
+| Dashboard | Market status, Kite status, every fresh buy alert (entry, stop, target, quantity) and sell alert, open trades from the alerts with today's stop, the three strategies, top-ranked stocks, the portfolio within your limits and its sector exposure |
 | Signals | All, buy, exit and watch signals with filters for strategy, stock list, date and symbol, sorting by score or relative strength, the reasons behind each signal, CSV export, browser notifications |
-| Charts | Daily or weekly candles, volume, EMA 9/20/21/50, SMA 20/50/150/200, RSI, MACD, ADX, ATR (each strategy's own indicators by default), buy and exit markers, entry, stop and target lines |
-| Backtest | Price history, comparison and ranking, and a backtest form: strategy (or all three together), lists, capital, period, settings |
+| Charts | Stock search by symbol or company name with suggestions; daily or weekly candles, volume, EMA 9/20/21/50, SMA 20/50/150/200, RSI, MACD, ADX, ATR (each strategy's own indicators by default), buy and exit markers, entry, stop and target lines |
+| Backtest | Price history, comparison and ranking, and a backtest form: strategy (or all three together), stock lists or chosen stocks, capital, period, settings |
 | Stocks | NIFTY 100, Midcap 150 and Smallcap 250 with trend, relative strength, momentum rank and each strategy's status; a page per stock with every strategy's conditions, momentum numbers, weekly trend and fundamentals |
 | Settings | Kite, admin token, capital and risk, market filter, strategies and capital split, stock lists, costs, data files, settings export and import |
 

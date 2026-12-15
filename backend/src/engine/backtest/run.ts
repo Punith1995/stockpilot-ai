@@ -134,21 +134,35 @@ export async function inOutSample(cfg: EngineConfig, data: Dataset, inst: Strate
   return { inSample: a.metrics, outOfSample: b.metrics, splitDay: data.days[split] };
 }
 
-export interface ScenarioRow { name: string; params: Record<string, unknown>; metrics: Metrics }
+export interface ScenarioRow { name: string; params: Record<string, unknown>; metrics: Metrics; outOfSample: Metrics | null }
 
-/** One full-period run per named scenario (one parameter change each), plus the base case. */
+/**
+ * One full-period run per named scenario (one change each), plus the current settings. Each row also has
+ * the last `oosFraction` of that run measured on its own (the out-of-sample part), which is the fairer
+ * way to pick between them.
+ */
 export async function sensitivity(
   cfg: EngineConfig, data: Dataset, def: StrategyDef, merge: (extra: Record<string, unknown>) => Params,
-  fromD: number, toD: number, capital: number, cache: Map<string, unknown>,
+  fromD: number, toD: number, capital: number, cache: Map<string, unknown>, oosFraction = cfg.backtest.oosFraction,
 ): Promise<ScenarioRow[]> {
   const rows: ScenarioRow[] = [];
+  const splitDay = data.days[fromD + Math.floor((toD - fromD) * (1 - oosFraction))];
   for (const sc of [{ name: "Current settings", params: {} }, ...def.scenarios]) {
     const p = merge(sc.params as Record<string, unknown>);
     const res = runRange(cfg, data, [{ def, params: p }], fromD, toD, capital, { preps: prepsFor(cache, data, def, p), journalLimit: 0 });
-    rows.push({ name: sc.name, params: sc.params as Record<string, unknown>, metrics: res.metrics });
+    rows.push({ name: sc.name, params: sc.params as Record<string, unknown>, metrics: res.metrics, outOfSample: tailMetrics(res, splitDay, cfg.backtest.riskFreePct) });
     await tick();
   }
   return rows;
+}
+
+/** Metrics of the part of a run from `fromDay` on (equity rebased to that day; trades closed in it). */
+export function tailMetrics(res: RunResult, fromDay: number, riskFreePct: number): Metrics | null {
+  const eq = res.equity.filter((p) => p.day >= fromDay);
+  if (eq.length < 20) return null;
+  const trades = res.trades.filter((t) => t.exitDay >= fromDay);
+  const costs = trades.reduce((a, t) => a + t.costs, 0);
+  return computeMetrics(eq, trades, { costs, slippage: 0, traded: trades.reduce((a, t) => a + t.entryPrice * t.qty * 2, 0) }, eq[0].equity, riskFreePct);
 }
 
 export interface Fold { trainFrom: string; trainTo: string; testFrom: string; testTo: string; chosen: string; trainSharpe: number | null; test: Metrics }

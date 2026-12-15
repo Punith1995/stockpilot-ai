@@ -147,12 +147,38 @@ describe("strategy 2: EMA crossover", () => {
     expect(crossAgo(Float64Array.from([1, 3, 1]), Float64Array.from([2, 2, 2]), 2, 3)).toBe(-1); // crossed back down
   });
 
-  it("alerts when the 9 EMA crosses above the 21 EMA, with a 2 ATR stop and 2R and 3R targets", () => {
+  it("alerts when the 9 EMA crosses above the 21 EMA, with a 2 ATR stop, half at 2R and the rest trailing", () => {
     const ev = emaCrossover.explain!(ctxFor("ema-crossover", crossoverMarket()), "Z")!;
     expect(ev.entry?.tag).toBe("9/21 cross");
     expect(ev.entry!.reason).toMatch(/9 EMA crossed above the 21 EMA today/);
     expect(ev.entry!.stop).toEqual({ atr: expect.any(Number), atrMult: 2 });
-    expect(ev.entry!.target).toEqual({ r: 2, fraction: 0.5, breakeven: true, secondR: 3 });
+    expect(ev.entry!.target).toEqual({ r: 2, fraction: 0.5, breakeven: true });
+    expect(passed(ev.checks, /Stronger than NIFTY 50/)).toBe(true);
+    expect(passed(ev.checks, /200-day SMA/)).toBe(true);
+    const fixed = emaCrossover.explain!(ctxFor("ema-crossover", crossoverMarket(), { target2R: 3 }), "Z")!;
+    expect(fixed.entry!.target).toEqual({ r: 2, fraction: 0.5, breakeven: true, secondR: 3 });
+  });
+
+  it("only takes leaders: a stock weaker than NIFTY 50 gets no alert unless that filter is off", () => {
+    const base = crossoverMarket();
+    const z = base.bars.get("Z")!;
+    const rising = barsFromCloses("NIFTY 50", Array.from({ length: z.length }, (_, i) => 10_000 * 1.006 ** i), undefined, 5);
+    const data = dataset([z], { index: rising });
+    expect(emaCrossover.explain!(ctxFor("ema-crossover", data), "Z")!.entry).toBeNull();
+    expect(emaCrossover.explain!(ctxFor("ema-crossover", data, { leadersOnly: false }), "Z")!.entry).not.toBeNull();
+  });
+
+  it("trails the rest after target 1", () => {
+    const base = crossoverMarket(20);
+    const z = base.bars.get("Z")!;
+    const params = mergeParams(def("ema-crossover"), LIQ);
+    const s = emaCrossover.rules.prepareSymbol(z, params);
+    const i = z.length - 1;
+    const ctx = ctxFor("ema-crossover", base, {}, i);
+    const env = { ctx, b: z, i, symbol: "Z" };
+    expect(emaCrossover.rules.trail!(s, env, { entryDay: z.day[i - 10], target: { done: false } } as never, null)).toBeNull();
+    const hc = Math.max(...Array.from(z.c.slice(i - 10, i + 1)));
+    expect(emaCrossover.rules.trail!(s, env, { entryDay: z.day[i - 10], target: { done: true } } as never, null)).toBeCloseTo(hc - 3 * s.atr[i], 6);
   });
 
   it("keeps the cross in view for 3 candles but gives one alert per cross", () => {
@@ -178,9 +204,10 @@ describe("strategy 2: EMA crossover", () => {
     while (!(e20[k - 1] <= e50[k - 1] && e20[k] > e50[k])) k++;
     const cc = c.slice(0, k + 2); // the cross was 1 candle ago
     const data = dataset([barsFromCloses("Z", cc, undefined, 0.5)], { index: flatIndex(cc.length) });
-    const yesterday = emaCrossover.explain!(ctxFor("ema-crossover", data, { use9x21: false }, k), "Z")!;
+    const plain = { use9x21: false, trendFilter: "none", leadersOnly: false };
+    const yesterday = emaCrossover.explain!(ctxFor("ema-crossover", data, plain, k), "Z")!;
     expect(yesterday.entry?.tag).toBe("20/50 cross");
-    const today = emaCrossover.explain!(ctxFor("ema-crossover", data, { use9x21: false }), "Z")!;
+    const today = emaCrossover.explain!(ctxFor("ema-crossover", data, plain), "Z")!;
     expect(today.checks[0].label).toMatch(/20 EMA crossed above the 50 EMA 1 candle ago/);
     expect(today.entry).toBeNull(); // already alerted yesterday
   });
@@ -193,10 +220,11 @@ describe("strategy 2: EMA crossover", () => {
 
   it("applies the optional filters only when switched on", () => {
     const data = crossoverMarket();
-    expect(emaCrossover.explain!(ctxFor("ema-crossover", data), "Z")!.checks.length).toBe(3);
+    expect(emaCrossover.explain!(ctxFor("ema-crossover", data), "Z")!.checks.length).toBe(5);
+    expect(emaCrossover.explain!(ctxFor("ema-crossover", data, { trendFilter: "none", leadersOnly: false }), "Z")!.checks.length).toBe(3);
     const strict = emaCrossover.explain!(ctxFor("ema-crossover", data, { volMult: 5 }), "Z")!;
     expect(strict.entry).toBeNull();
-    expect(emaCrossover.explain!(ctxFor("ema-crossover", data, { trendFilter: "above200" }), "Z")!.checks.some((x) => /200-day SMA/.test(x.label))).toBe(true);
+    expect(emaCrossover.explain!(ctxFor("ema-crossover", data, { trendFilter: "none" }), "Z")!.checks.some((x) => /200-day SMA/.test(x.label))).toBe(false);
   });
 
   it("sells when the same EMA pair crosses back down", () => {
@@ -298,7 +326,7 @@ describe("daily scan", () => {
     const risk = buy.levels!.entry - buy.levels!.stop!;
     expect(buy.sizing!.qty).toBe(Math.min(Math.floor(10_000 / risk), Math.floor(200_000 / buy.levels!.entry)));
     expect(buy.sizing!.maxLoss).toBeCloseTo(buy.sizing!.qty * risk, 0);
-    expect(buy.checks.length).toBe(3);
+    expect(buy.checks.length).toBe(5);
     expect(new Set(res.signals.map((s) => s.key)).size).toBe(res.signals.length);
     expect(res.stocks.find((s) => s.symbol === "Z")!.strategies[0].status).toBe("BUY");
     expect(res.exposure.maxOpenPositions).toBe(10);
@@ -315,7 +343,7 @@ describe("daily scan", () => {
     expect(shorter.signals.find((s) => s.symbol === "Z" && s.type === "BUY")!.fresh).toBe(false);
   });
 
-  it("turns a BUY into WATCH when the open-position limit is full", () => {
+  it("keeps a BUY alert when the portfolio limit is full, with a note, so no signal is hidden", () => {
     const data = crossoverMarket(0, 0.8, true);
     const last = data.days.length - 1;
     const filler = { id: "filler", name: "f", summary: "", kind: "swing" as const, rebalance: "daily" as const, defaults: {}, scenarios: [], requires: {}, universes: () => ["selected" as const], usesRegimeFilter: () => false, prepare: () => null, isRebalanceDay: () => true,
@@ -323,8 +351,10 @@ describe("daily scan", () => {
     const cfg = testConfig({ risk: { maxOpenPositions: 1 }, scan: { holdWindowDays: 60 } });
     const res = runScan(cfg, data, [{ def: filler, params: {}, capitalShare: 0.5 }, { def: def("ema-crossover"), params: mergeParams(def("ema-crossover"), LIQ), capitalShare: 0.5 }], ["Z"]);
     const x = res.signals.find((s) => s.symbol === "Z" && s.strategyId === "ema-crossover")!;
-    expect(x.type).toBe("WATCH");
-    expect(x.failed[0].label).toMatch(/open positions/);
-    expect(res.positions.map((p) => p.symbol)).toEqual(["Y"]);
+    expect(x.type).toBe("BUY");
+    expect(x.sizing!.qty).toBeGreaterThan(0);
+    expect(x.note).toMatch(/full/);
+    expect(res.portfolioPositions.map((p) => p.symbol)).toEqual(["Y"]);
+    expect(res.positions.map((p) => p.symbol).sort()).toEqual(["Y"]); // the BUY fills tomorrow
   });
 });

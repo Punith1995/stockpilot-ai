@@ -71,8 +71,11 @@ describe("daily scan", () => {
       if (x.type === "BUY" && x.fresh) { expect(x.levels!.entry).toBeGreaterThan(0); expect(x.sizing).not.toBeNull(); }
     }
     expect(new Set(s.signals.map((x) => x.key)).size).toBe(s.signals.length);
-    expect(s.exposure.openPositions).toBe(s.positions.length);
-    expect(s.positions.length).toBeLessThanOrEqual(10);
+    expect(s.exposure.openPositions).toBe(s.portfolioPositions.length);
+    expect(s.portfolioPositions.length).toBeLessThanOrEqual(10);
+    expect(s.exposure.byStrategy.map((x) => x.places)).toEqual([5, 3, 2]);
+    // alerts are not limited by the portfolio: momentum alone may follow more stocks than its 5 places
+    expect(s.positions.filter((p) => p.strategyId === "multi-factor-momentum").length).toBeGreaterThanOrEqual(s.portfolioPositions.filter((p) => p.strategyId === "multi-factor-momentum").length);
     expect(s.ranking.length).toBeGreaterThan(0);
     expect(s.stocks.length).toBe(53);
     expect(s.stocks[0].strategies.length).toBe(3);
@@ -87,6 +90,14 @@ describe("daily scan", () => {
     expect(report.strategies[1].checks.length).toBeGreaterThanOrEqual(3);
     expect(report.strategies[2].checks.length).toBeGreaterThan(5);
     expect(report.momentum).not.toBeNull();
+    // search by symbol, and a backtest of chosen stocks only
+    expect((await engine.searchSymbols("aaa"))[0].symbol).toBe("AAA");
+    const bt = engine.startBacktest({ strategies: ["ema-crossover"], symbols: ["AAA", "BBB"], years: 1, params: { "ema-crossover": { minTradedValueCr: 0 } } });
+    while (bt.status === "running") await new Promise((r) => setTimeout(r, 20));
+    expect(bt.error).toBeNull();
+    expect(bt.result!.symbols).toEqual(["AAA", "BBB"]);
+    expect(new Set(bt.result!.run.trades.map((t) => t.symbol)).size).toBeLessThanOrEqual(2);
+    for (const t of bt.result!.run.trades) expect(["AAA", "BBB"]).toContain(t.symbol);
   });
 
   it("every scanned BUY and EXIT is a marker of the same strategy on the same day (alerts and charts agree)", () => {
@@ -222,7 +233,9 @@ describe("API", () => {
     expect(scan.status).toBe(409);
     expect(scan.body.error.message).toMatch(/lists|Kite/);
     expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["ema-pullback"] })).body.error.code).toBe("NO_HISTORY");
-    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["confluence"] })).status).toBe(409); // checked after history
+    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["confluence"] })).status).toBe(404); // no such strategy
+    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["ema-crossover"], symbols: ["TCS"] })).status).toBe(409); // needs Kite for the prices
+    expect((await request(app).get("/api/v1/engine/symbols?q=aaa")).body.items).toEqual([]);
     expect((await request(app).get("/api/v1/engine/signals.csv")).status).toBe(409);
     expect((await request(app).get("/api/v1/engine/chart/RELIANCE")).status).toBe(409);
     expect((await request(app).get("/api/v1/market/indices")).body.connected).toBe(false);
