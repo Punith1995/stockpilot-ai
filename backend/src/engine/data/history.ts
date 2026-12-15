@@ -15,6 +15,8 @@ export interface HistorySource {
   readonly connected: boolean;
   fetchDaily(symbol: string, days: number): Promise<Candle[]>;
   fetchIndexDaily(name: string, days: number): Promise<Candle[]>;
+  /** Every tradable symbol with its name, for the search box (optional). */
+  symbols?(): Promise<{ symbol: string; name: string }[]>;
 }
 
 export interface LoadJob {

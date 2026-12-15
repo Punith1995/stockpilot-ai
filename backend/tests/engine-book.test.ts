@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Book, newBookState, portfolioWeights } from "../src/engine/book.js";
+import { Book, newBookState, portfolioWeights, splitSlots } from "../src/engine/book.js";
 import { fillCosts } from "../src/engine/costs.js";
 import { bars, dataset, scripted, testConfig } from "./engine-helpers.js";
 import type { Signal } from "../src/engine/types.js";
@@ -150,15 +150,18 @@ describe("portfolio rebalancing", () => {
     expect(portfolioWeights(cfg, sigs, { share: 1, slots: 0, held: new Set(), takenByOthers: new Set(), regime: 1 }).size).toBe(0);
   });
 
-  it("counts every strategy's holdings against the open-position limit", () => {
+  it("splits the open-position limit between strategies by capital share", () => {
     const data = dataset([bars("AAA", ROWS), bars("BBB", ROWS), bars("CCC", ROWS)]);
     const port = scripted("m", { 1: [{ symbol: "AAA", action: "BUY", reason: "r", targetWeight: 0.3 }, { symbol: "BBB", action: "BUY", reason: "r", targetWeight: 0.3 }] }, "portfolio");
     const swing = scripted("s", { 2: [{ symbol: "CCC", action: "BUY", reason: "r", stop: { level: 95 } }] });
     const book = new Book(testConfig({ risk: { maxOpenPositions: 2, regimeFilter: { enabled: false } } }), data, [{ def: port, params: {}, capitalShare: 0.5 }, { def: swing, params: {}, capitalShare: 0.5 }], newBookState("t", 1_000_000), { journalLimit: 100 });
     book.run(1, 4);
-    expect(book.state.positions.map((p) => p.symbol).sort()).toEqual(["AAA", "BBB"]);
-    expect(book.state.journal.some((j) => j.kind === "SKIP" && /max 2 open positions/.test(j.text))).toBe(true);
-    // the portfolio used its half of the capital: 0.5 / 2 names = 25%, capped at 20% each
+    // 2 places split 50/50: the portfolio holds its best name, the swing strategy still gets its trade
+    expect(book.state.positions.map((p) => p.symbol).sort()).toEqual(["AAA", "CCC"]);
+    expect(book.slotsFor("m")).toBe(1);
+    expect(splitSlots(10, [{ id: "a", share: 0.5 }, { id: "b", share: 0.25 }, { id: "c", share: 0.25 }])).toEqual(new Map([["a", 5], ["b", 3], ["c", 2]]));
+    expect(splitSlots(10, [{ id: "a", share: 1 }])).toEqual(new Map([["a", 10]]));
+    // the portfolio used its half of the capital, capped at 20% a stock
     for (const p of book.state.positions) expect(p.qty * p.entryPrice).toBeLessThanOrEqual(200_000 * 1.01);
   });
 

@@ -12,15 +12,16 @@ const WORDS: Record<string, string> = {
   minTradedValueCr: "Min traded value (₹ cr a day)", w6: "Weight: 6-month momentum", w12: "Weight: 12-month momentum", wRs: "Weight: relative strength", wVolAdj: "Weight: volatility-adjusted",
   wTrend: "Weight: trend strength", wQuality: "Weight: fundamentals", useFundamentals: "Use fundamentals (point-in-time file)", minFundScore: "Min fundamental score (of 7)",
   exitBelowSma50: "Exit on a close below the 50-day SMA", exitOnNegativeMomentum: "Exit when momentum turns negative", trailingStopPct: "Trailing stop % (0 = off)",
-  nearHighPct: "Within % of the 52-week high", rsMin: "RS percentile at least", breakoutDays: "Breakout days", volMult: "Volume × average", volAvgDays: "Volume average days",
-  useAdx: "Confirm: ADX(14) above", adxMin: "ADX minimum", useRsi: "Confirm: RSI(14) range", rsiMin: "RSI minimum", rsiMax: "RSI maximum", useMacd: "Confirm: MACD histogram positive",
-  useSectorRs: "Confirm: stronger than its sector", stopAtr: "Stop (× ATR)", maxStopPct: "Max stop distance %", stopPolicy: "When the stop is too wide", exitMa: "Exit below SMA (days)",
-  exitOnTrendBreak: "Exit when the trend breaks", trailAtr: "Trailing stop (× ATR, 0 = off)", maxHoldDays: "Max holding days (0 = none)", watchWithinPct: "Watch within % of the breakout",
+  use9x21: "Alert on the 9 EMA crossing above the 21 EMA", window9x21: "9/21 cross within (candles, today included)", use20x50: "Alert on the 20 EMA crossing above the 50 EMA",
+  window20x50: "20/50 cross within (candles, today included)", trendFilter: "Trend filter", exitRule: "Sell when", nearPct: "Watch when the gap is under %",
+  volMult: "Volume × 20-day average", rsiMin: "RSI minimum", rsiMax: "RSI maximum", stopAtr: "Stop (× ATR)", maxStopPct: "Max stop distance %",
+  trailAtr: "Trailing stop after target 1 (× ATR, 0 = off)", leadersOnly: "Only leaders (stronger than NIFTY 50)", maxHoldDays: "Max holding days (0 = none)",
   entryMethod: "Entry method", weeklyEma: "Weekly EMA", ema50RisingDays: "50 EMA rising over (days)", pullbackEma: "Pullback to", tolMode: "Pullback tolerance in", tolAtr: "Tolerance (× ATR)",
-  tolPct: "Tolerance %", pullbackBars: "Touch within (candles)", swingLowBars: "Swing low lookback (candles)", maxRiskPct: "Max risk %", target1R: "Target 1 (R)", target2R: "Target 2 (R)", partialFraction: "Sold at target 1 (fraction)",
+  tolPct: "Tolerance %", pullbackBars: "Touch within (candles)", swingLowBars: "Swing low lookback (candles)", maxRiskPct: "Max risk %", target1R: "Target 1 (R)", target2R: "Target 2 (R, 0 = trail the rest)", partialFraction: "Sold at target 1 (fraction)",
 };
 const CHOICE_WORDS: Record<string, string> = {
-  sma50AboveSma200: "50-day SMA above 200-day", priceAboveBoth: "Price above both SMAs", reject: "Reject the trade", cap: "Cap the stop",
+  sma50AboveSma200: "50-day SMA above 200-day", priceAboveBoth: "Price above both SMAs", none: "None", above200: "Close above the 200-day SMA",
+  matching: "The same EMA pair crosses back down", ema9x21: "The 9 EMA crosses below the 21 EMA", ema20x50: "The 20 EMA crosses below the 50 EMA",
   both: "Crossover and pullback", crossover: "Crossover only", pullback: "Pullback only", ema20: "20 EMA", ema21: "21 EMA", atr: "ATR", pct: "Percent",
 };
 export const label = (k: string) => WORDS[k] ?? k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());

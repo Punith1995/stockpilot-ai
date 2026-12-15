@@ -5,7 +5,7 @@
  */
 import type { IndexLists, Group } from "../signals/index-lists.js";
 import { AppError } from "../utils/errors.js";
-import { checkSettings, deepMerge, loadEngineConfig, parseEngineConfig, settingsPatchSchema, type EngineConfig, type SettingsPatch, type StrategyId } from "./config.js";
+import { checkSettings, deepMerge, loadEngineConfig, parseEngineConfig, settingsPatchSchema, STRATEGY_IDS, type EngineConfig, type SettingsPatch, type StrategyId } from "./config.js";
 import {
   buildUniverse, parseConstituentsHistory, parseFundamentals, readDataFile,
   type DataFileKind, type MembershipRow,
@@ -33,6 +33,7 @@ export interface BacktestRequest {
   to?: string;
   capital?: number;
   universes?: Group[]; // stock lists for this run (default: the lists switched on in Settings)
+  symbols?: string[]; // or only these stocks
   params?: Record<string, Record<string, unknown>>; // per strategy, for this run only
   analyses?: { split?: boolean; walkForward?: boolean; sensitivity?: boolean };
 }
@@ -40,6 +41,7 @@ export interface BacktestRequest {
 export interface BacktestResult {
   strategies: { id: string; name: string; params: Params; capitalShare: number }[];
   universes: Group[];
+  symbols: string[];
   capital: number;
   warnings: string[];
   run: RunResult;
@@ -147,7 +149,7 @@ export class Engine {
     const f = file as { settings?: unknown; strategyParams?: Record<string, Record<string, unknown>> };
     const prevOverrides = this.overrides, prevCurrent = this.current, prevEdits = new Map(this.edits);
     try {
-      if (f.settings) { this.overrides = {}; this.current = this.base; this.applySettings(f.settings); }
+      if (f.settings) { this.overrides = {}; this.current = this.base; this.applySettings(withoutRetiredStrategies(f.settings)); }
       for (const [id, p] of Object.entries(f.strategyParams ?? {})) {
         if (!strategyById(id)) continue; // a strategy from an older version of the app
         this.setParams(id, p);
@@ -218,6 +220,9 @@ export class Engine {
     }, this.constituents, groups);
   }
 
+  /** A universe of just these stocks (for a backtest of chosen stocks). */
+  universeOf(symbols: string[]): Universe { return buildUniverse({ selected: symbols, custom: symbols }); }
+
   // ------------------------------------------------------------------ data
 
   /** Every symbol the strategies can trade in these lists, including dated members from your file. */
@@ -237,7 +242,8 @@ export class Engine {
     catch (e) { throw new AppError(409, "NOT_CONNECTED", (e as Error).message); }
   }
 
-  dataset(groups: Group[] = this.enabledGroups()): Dataset {
+  /** Prices in memory as a Dataset. With `symbols`, the strategies trade only those stocks. */
+  dataset(groups: Group[] = this.enabledGroups(), symbols?: string[]): Dataset {
     if (!this.history.index || this.history.index.length < 50 || this.history.size === 0) {
       throw new AppError(409, "NO_HISTORY", "No price history yet. Run a scan on the Signals page, or load history on the Backtest page (needs a Kite login).");
     }
@@ -245,7 +251,7 @@ export class Engine {
     const gaps = this.history.status(this.current.data.suspectGapPct).suspectGapCount;
     if (gaps) warnings.push(`${gaps} one-day moves over ${this.current.data.suspectGapPct}% look like splits or bonuses Kite has not adjusted. Check them in Settings.`);
     return buildDataset({
-      bars: this.history.bars(), index: this.history.index, universe: this.universe(groups),
+      bars: this.history.bars(), index: this.history.index, universe: symbols?.length ? this.universeOf(symbols) : this.universe(groups),
       sectors: this.lists.sectorMap(), etfs: this.current.data.etfs, fundamentals: this.fundamentals, results: null, warnings,
     });
   }
@@ -345,45 +351,108 @@ export class Engine {
 
   startBacktest(req: BacktestRequest): Job<BacktestResult> {
     if (!req.strategies.length) throw new AppError(400, "NO_STRATEGY", "Choose at least one strategy");
+    const symbols = [...new Set((req.symbols ?? []).map((x) => x.toUpperCase()))];
     const groups = req.universes?.length ? req.universes : this.enabledGroups();
-    const data = this.dataset(groups);
     const together = req.strategies.length > 1;
     const instances = req.strategies.map((id) => ({ def: this.strategy(id), params: this.params(id, req.params?.[id]), capitalShare: together ? this.capitalShare(id) : 1 }));
     if (together && instances.reduce((a, i) => a + i.capitalShare, 0) > 1.0001) throw new AppError(400, "CAPITAL_SPLIT", "The capital split of these strategies adds up to more than 100% (Settings).");
-    const warnings = [...data.warnings];
-    for (const i of instances) {
-      const r = readiness(i.def, i.params, data);
-      if (r.blocked) throw new AppError(409, "DATA_MISSING", `${i.def.name}: ${r.blocked}`);
-      warnings.push(...r.warnings.map((w) => `${i.def.name}: ${w}`));
-    }
-    if (together) warnings.push(`Strategies run together in one account: ${instances.map((i) => `${i.def.name} ${Math.round(i.capitalShare * 100)}%`).join(", ")} of capital, sharing the ${this.current.risk.maxOpenPositions}-position limit and the sector cap.`);
+    if (symbols.length && !this.source?.connected && symbols.some((x) => !this.history.bars().has(x))) throw new AppError(409, "NOT_CONNECTED", "Log in to Kite to load these stocks' prices.");
+    const check = (data: Dataset) => {
+      const warnings = [...data.warnings];
+      for (const i of instances) {
+        const r = readiness(i.def, i.params, data);
+        if (r.blocked) throw new AppError(409, "DATA_MISSING", `${i.def.name}: ${r.blocked}`);
+        warnings.push(...r.warnings.map((w) => `${i.def.name}: ${w}`));
+      }
+      if (together) warnings.push(`Strategies run together in one account: ${instances.map((i) => `${i.def.name} ${Math.round(i.capitalShare * 100)}%`).join(", ")} of capital, sharing the ${this.current.risk.maxOpenPositions}-position limit and the sector cap.`);
+      if (symbols.length) warnings.push(`Only ${symbols.join(", ")}${instances.some((i) => i.def.kind === "portfolio") ? ". Momentum ranks stocks against each other, so with only these stocks its ranking is narrow" : ""}.`);
+      return warnings;
+    };
+    // list mode fails fast when there is no history; stock mode loads what it needs first
+    let data: Dataset | null = symbols.length ? null : this.dataset(groups);
+    let warnings = data ? check(data) : [];
     const job = this.newJob<BacktestResult>("backtest", req);
     const capital = req.capital ?? this.current.capital;
     const cfg = this.current;
     this.finish(job, async () => {
-      const { fromD, toD } = rangeFor(data, req.years ?? cfg.backtest.years, req.from ? isoDay(req.from) : undefined, req.to ? isoDay(req.to) : undefined);
+      if (symbols.length) {
+        const years = req.years ?? cfg.backtest.years;
+        const from = req.from ? isoDay(req.from) : istDay(Date.now()) - Math.ceil(years * 365.25);
+        await this.ensureHistory(symbols, istDay(Date.now()) - from + 420, (done) => { job.progress = `loading prices ${done} / ${symbols.length}`; });
+        data = this.dataset(groups, symbols);
+        warnings = check(data);
+      }
+      const d = data!;
+      const { fromD, toD } = rangeFor(d, req.years ?? cfg.backtest.years, req.from ? isoDay(req.from) : undefined, req.to ? isoDay(req.to) : undefined);
       if (toD - fromD < 60) throw new Error("The period is too short after the warm-up: load more history (about 280 trading days are needed before the first trade).");
       job.progress = "running the backtest";
       const cache = new Map<string, unknown>();
-      const run = runRange(cfg, data, instances, fromD, toD, capital, { journalLimit: 300 });
+      const run = runRange(cfg, d, instances, fromD, toD, capital, { journalLimit: 300 });
       const single = instances.length === 1 ? instances[0] : null;
       await tick();
       let split: SplitResult | null = null, wf: WalkForward | null = null, sens: ScenarioRow[] | null = null;
-      if (req.analyses?.split !== false) { job.progress = "in-sample and out-of-sample"; split = await inOutSample(cfg, data, instances, fromD, toD, capital, cfg.backtest.oosFraction); }
+      if (req.analyses?.split !== false) { job.progress = "in-sample and out-of-sample"; split = await inOutSample(cfg, d, instances, fromD, toD, capital, cfg.backtest.oosFraction); }
       const merge = (x: Record<string, unknown>) => this.params(single!.def.id, { ...(req.params?.[single!.def.id] ?? {}), ...x });
-      if (single && req.analyses?.sensitivity) { job.progress = "sensitivity report"; sens = await sensitivity(cfg, data, single.def, merge, fromD, toD, capital, cache); }
+      if (single && req.analyses?.sensitivity) { job.progress = "comparing settings"; sens = await sensitivity(cfg, d, single.def, merge, fromD, toD, capital, cache, cfg.backtest.oosFraction); }
       if (single && req.analyses?.walkForward) {
         job.progress = "walk-forward";
         const w = cfg.backtest.walkForward;
-        wf = await walkForward(cfg, data, single.def, merge, fromD, toD, capital, w.trainYears, w.testYears, cache);
+        wf = await walkForward(cfg, d, single.def, merge, fromD, toD, capital, w.trainYears, w.testYears, cache);
       }
       return {
-        strategies: instances.map((i) => ({ id: i.def.id, name: i.def.name, params: i.params, capitalShare: i.capitalShare })), universes: groups, capital,
-        warnings: [...new Set(warnings)], run, benchmark: benchmarkFor(cfg, data, fromD, toD), split, walkForward: wf, sensitivity: sens,
-        dataFrom: dayToIso(data.days[0]), dataTo: dayToIso(data.days[data.days.length - 1]),
+        strategies: instances.map((i) => ({ id: i.def.id, name: i.def.name, params: i.params, capitalShare: i.capitalShare })), universes: groups, symbols, capital,
+        warnings: [...new Set(warnings)], run, benchmark: benchmarkFor(cfg, d, fromD, toD), split, walkForward: wf, sensitivity: sens,
+        dataFrom: dayToIso(d.days[0]), dataTo: dayToIso(d.days[d.days.length - 1]),
       };
     });
     return job;
+  }
+
+  /** Makes sure these stocks (and NIFTY 50) have `days` of daily history in memory, fetching from Kite what is missing. */
+  private async ensureHistory(symbols: string[], days: number, progress: (done: number) => void): Promise<void> {
+    const since = istDay(Date.now()) - days + 30;
+    const idx = this.history.index;
+    if (!idx || idx.length === 0 || idx.day[0] > since) {
+      if (!this.source?.connected) throw new AppError(409, "NOT_CONNECTED", "Log in to Kite to load prices.");
+      this.history.setIndex(barsFromCandles(this.current.data.indexName, await this.source.fetchIndexDaily(this.current.data.indexName, days)));
+    }
+    let done = 0;
+    for (const sym of symbols) {
+      const have = this.history.bars().get(sym);
+      const stale = !have || have.length === 0 || have.day[0] > since || istDay(Date.now()) - have.day[have.length - 1] > 4;
+      if (stale) {
+        if (!this.source?.connected) throw new AppError(409, "NOT_CONNECTED", "Log in to Kite to load prices.");
+        const candles = await this.source.fetchDaily(sym, days);
+        if (!candles.length) throw new AppError(404, "NO_DATA", `Kite returned no daily prices for ${sym}.`);
+        this.history.put(sym, barsFromCandles(sym, candles));
+      }
+      progress(++done);
+    }
+  }
+
+  /** Symbol search for the search boxes: exact symbol first, then symbol and company-name matches. */
+  async searchSymbols(q: string, limit = 12): Promise<{ symbol: string; name: string | null; group: Group | null; sector: string | null; inLists: boolean }[]> {
+    const term = q.trim().toUpperCase().replace(/^NSE:/, "");
+    if (!term) return [];
+    const pool = new Map<string, string | null>();
+    for (const x of this.lists.symbolsFor(GROUPS)) pool.set(x.symbol, this.lists.nameOf(x.symbol));
+    for (const x of (await this.source?.symbols?.()) ?? []) if (!pool.has(x.symbol)) pool.set(x.symbol, x.name || null);
+    const compact = term.replace(/[^A-Z0-9&]/g, "");
+    const scored: { symbol: string; name: string | null; score: number }[] = [];
+    for (const [symbol, name] of pool) {
+      const n = (name ?? "").toUpperCase();
+      let score = -1;
+      if (symbol === term || symbol === compact) score = 0;
+      else if (symbol.startsWith(compact)) score = 1;
+      else if (n.startsWith(term)) score = 2;
+      else if (n.split(/\s+/).some((w) => w.startsWith(term))) score = 3;
+      else if (symbol.includes(compact) || n.includes(term)) score = 4;
+      if (score < 0) continue;
+      const inLists = this.lists.groupOf(symbol) != null;
+      scored.push({ symbol, name, score: score * 2 + (inLists ? 0 : 1) });
+    }
+    scored.sort((a, b) => a.score - b.score || a.symbol.length - b.symbol.length || a.symbol.localeCompare(b.symbol));
+    return scored.slice(0, limit).map((x) => ({ symbol: x.symbol, name: x.name, group: this.lists.groupOf(x.symbol), sector: this.lists.sectorOf(x.symbol), inLists: this.lists.groupOf(x.symbol) != null }));
   }
 
   /** Each enabled strategy on its own, same period, lists and capital, after costs; then the ranking. */
@@ -509,6 +578,15 @@ const isoDay = (iso: string) => {
   if (!Number.isFinite(ms)) throw new AppError(400, "BAD_DATE", `Bad date ${iso}`);
   return Math.floor(ms / 86_400_000);
 };
+
+/** A file from an older version may name strategies that no longer exist (e.g. trend-breakout): leave those out. */
+function withoutRetiredStrategies(settings: unknown): unknown {
+  if (!settings || typeof settings !== "object") return settings;
+  const s = settings as { strategyControl?: Record<string, unknown> };
+  if (!s.strategyControl || typeof s.strategyControl !== "object") return settings;
+  const known = Object.fromEntries(Object.entries(s.strategyControl).filter(([id]) => (STRATEGY_IDS as string[]).includes(id)));
+  return { ...s, strategyControl: known };
+}
 
 function missingNote(kind: DataFileKind): string {
   if (kind === "constituents") return "Not supplied: backtests use today's index lists for every year (survivorship bias: past results look better than they were).";

@@ -38,6 +38,7 @@ export class KiteData {
         this.kite.markExpired();
         throw new AppError(401, "SESSION_EXPIRED", "Your Kite session has ended. Log in again in Settings.");
       }
+      if ((e as { code?: string }).code === "UNKNOWN_INSTRUMENT") throw new AppError(404, "UNKNOWN_SYMBOL", `${(e as Error).message.split(" ")[0]} is not an NSE stock symbol. Pick one from the search suggestions.`);
       throw e;
     }
   }
@@ -48,6 +49,15 @@ export class KiteData {
 
   fetchIndexDaily(name: string, days: number): Promise<Candle[]> {
     return this.call(async (k, t) => (await this.hist.fetchIndexCandles(k, t, name, "D", days)).candles);
+  }
+
+  /** NSE equities from Kite's instrument list (loaded on first use), for the symbol search. */
+  async symbols(): Promise<{ symbol: string; name: string }[]> {
+    if (!this.connected) return [];
+    if (this.hist.instrumentCount === 0) {
+      try { const { key, token } = this.creds(); await this.hist.loadInstruments(key, token); } catch { return []; }
+    }
+    return this.hist.allInstruments().map((i) => ({ symbol: i.symbol, name: i.name }));
   }
 
   isKnown(symbol: string): boolean { return this.hist.instrumentCount === 0 || Boolean(this.hist.instrument(symbol)); }

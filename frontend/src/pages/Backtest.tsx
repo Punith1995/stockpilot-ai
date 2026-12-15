@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiUrl } from "../lib/api";
 import { ORDER, STATUS_TEXT, StrategyDot, useLeaderboard, useStrategies } from "../lib/strategies";
 import { AdminNote, ErrorLine, useAdminToken } from "../components/AdminNote";
 import { ParamEditor } from "../components/ParamEditor";
-import { Button, Chip, Empty, Figure, LineChart, PageTitle, Panel, Progress, fmt, tone } from "../components/ui";
+import { Button, Chip, Empty, Figure, LineChart, PageTitle, Panel, Progress, Seg, fmt, tone } from "../components/ui";
+import { SymbolSearch } from "../components/SymbolSearch";
+import { rememberSettings } from "../lib/settings-sync";
 import { Icon } from "../components/Icon";
 import type { BacktestView, Benchmark, DataStatus, Group, Job, Leaderboard, Metrics, PeriodReturn, SettingsResponse } from "../types";
 
@@ -136,8 +139,11 @@ function RunForm({ onRun }: { onRun: (id: string) => void }) {
   const strategies = useStrategies();
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingsResponse>("/engine/settings") });
   const items = useMemo(() => [...(strategies.data?.items ?? [])].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id)), [strategies.data]);
-  const [pick, setPick] = useState<string>("trend-breakout");
+  const [params] = useSearchParams();
+  const [pick, setPick] = useState<string>(ORDER.includes(params.get("strategy") ?? "") ? params.get("strategy")! : "ema-crossover");
   const [groups, setGroups] = useState<Group[]>(["large", "mid", "small"]);
+  const [scope, setScope] = useState<"lists" | "stocks">(params.get("symbol") ? "stocks" : "lists");
+  const [symbols, setSymbols] = useState<string[]>(params.get("symbol") ? [params.get("symbol")!.toUpperCase()] : []);
   const [capital, setCapital] = useState<string>("");
   const [period, setPeriod] = useState<"years" | "dates">("years");
   const [years, setYears] = useState(10);
@@ -150,7 +156,8 @@ function RunForm({ onRun }: { onRun: (id: string) => void }) {
   const run = useMutation({
     mutationFn: () => api<{ id: string }>("/engine/backtests", {
       body: {
-        strategies: together ? items.filter((x) => x.enabled).map((x) => x.id) : [pick], universes: groups, capital: Number(capital) || undefined,
+        strategies: together ? items.filter((x) => x.enabled).map((x) => x.id) : [pick],
+        ...(scope === "stocks" ? { symbols } : { universes: groups }), capital: Number(capital) || undefined,
         ...(period === "years" ? { years } : { from: from || undefined, to: to || undefined }),
         analyses: { split: true, ...(together ? {} : extra) },
       }, adminToken: token,
@@ -173,17 +180,33 @@ function RunForm({ onRun }: { onRun: (id: string) => void }) {
         {together ? `The enabled strategies share one account, split as in Settings (${items.filter((x) => x.enabled).map((x) => `${x.name} ${x.capitalPct}%`).join(", ")}), with the shared position limit and sector cap: the same way the alerts are worked out.` : s?.summary}
       </p>
 
-      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <fieldset className="text-xs text-muted">
-          <legend>Stock lists</legend>
-          <div className="mt-1.5 flex flex-col gap-1.5">
+      <div className="mt-4">
+        <div className="mb-2 text-xs text-muted">Stocks to test</div>
+        <Seg<"lists" | "stocks"> label="Stocks to test" value={scope} onChange={setScope} options={[{ value: "lists", label: "Stock lists" }, { value: "stocks", label: "Chosen stocks" }]} />
+        {scope === "stocks" ? (
+          <div className="mt-3">
+            <SymbolSearch label="Add a stock" placeholder="Add a stock: symbol or company" keepOpen onPick={(x) => setSymbols((list) => (list.includes(x) || list.length >= 30 ? list : [...list, x]))} />
+            <div className="mt-2 flex flex-wrap gap-2">
+              {symbols.map((x) => (
+                <span key={x} className="inline-flex items-center gap-1.5 rounded-chip border border-line bg-raised px-2 py-1 text-sm">
+                  {x}<button type="button" aria-label={`Remove ${x}`} onClick={() => setSymbols(symbols.filter((y) => y !== x))} className="text-muted hover:text-fg"><Icon name="x" size={14} /></button>
+                </span>
+              ))}
+              {!symbols.length && <span className="text-xs text-dim">No stocks yet. Search above; any NSE stock works while Kite is connected (up to 30).</span>}
+            </div>
+          </div>
+        ) : (
+          <div className="mt-3 flex flex-wrap gap-4">
             {GROUPS.map((g) => (
               <label key={g.id} className="flex items-center gap-2 text-sm text-fg">
                 <input type="checkbox" className="accent-[#F2B84B]" checked={groups.includes(g.id)} onChange={(e) => setGroups(e.target.checked ? [...groups, g.id] : groups.filter((x) => x !== g.id))} />{g.name}
               </label>
             ))}
           </div>
-        </fieldset>
+        )}
+      </div>
+
+      <div className="mt-4 grid gap-4 sm:grid-cols-3">
         <label className="text-xs text-muted">Capital (₹)
           <input type="number" inputMode="numeric" min={10000} step={10000} value={capital} onChange={(e) => setCapital(e.target.value)} className={`tnum w-full ${field}`} />
         </label>
@@ -203,7 +226,7 @@ function RunForm({ onRun }: { onRun: (id: string) => void }) {
           <div className="mt-1.5 flex flex-col gap-1.5">
             <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" className="accent-[#F2B84B]" checked disabled />In-sample and out-of-sample</label>
             <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" className="accent-[#F2B84B]" checked={extra.walkForward && !together} onChange={(e) => setExtra({ ...extra, walkForward: e.target.checked })} />Walk-forward</label>
-            <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" className="accent-[#F2B84B]" checked={extra.sensitivity && !together} onChange={(e) => setExtra({ ...extra, sensitivity: e.target.checked })} />Settings sensitivity</label>
+            <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" className="accent-[#F2B84B]" checked={extra.sensitivity && !together} onChange={(e) => setExtra({ ...extra, sensitivity: e.target.checked })} />Compare setting variants</label>
           </div>
         </fieldset>
       </div>
@@ -215,9 +238,11 @@ function RunForm({ onRun }: { onRun: (id: string) => void }) {
         </details>
       )}
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button disabled={!token || run.isPending || dirty || !groups.length} onClick={() => run.mutate()}>Run backtest</Button>
+        <Button disabled={!token || run.isPending || dirty || (scope === "lists" ? !groups.length : !symbols.length)} onClick={() => run.mutate()}>Run backtest</Button>
         {dirty && <span className="text-xs text-gold">Save the strategy settings first.</span>}
-        {!groups.length && <span className="text-xs text-gold">Choose at least one stock list.</span>}
+        {scope === "lists" && !groups.length && <span className="text-xs text-gold">Choose at least one stock list.</span>}
+        {scope === "stocks" && !symbols.length && <span className="text-xs text-gold">Add at least one stock.</span>}
+        {scope === "stocks" && symbols.length > 0 && <span className="text-xs text-dim">Prices for these stocks are loaded from Kite first if needed.</span>}
       </div>
       <ErrorLine error={run.error ?? strategies.error} />
     </Panel>
@@ -267,7 +292,7 @@ function ResultBody({ id, r }: { id: string; r: BacktestView }) {
   return (
     <div className="flex flex-col gap-6">
       <p className="text-sm text-muted">
-        {r.run.from} to {r.run.to} on {r.universes.map((g) => GROUPS.find((x) => x.id === g)?.name).join(", ")} (prices available {r.dataFrom} to {r.dataTo}). ₹{fmt.inr(m.startEquity, 0)} became{" "}
+        {r.run.from} to {r.run.to} on {r.symbols?.length ? r.symbols.join(", ") : r.universes.map((g) => GROUPS.find((x) => x.id === g)?.name).join(", ")} (prices available {r.dataFrom} to {r.dataTo}). ₹{fmt.inr(m.startEquity, 0)} became{" "}
         <span className={`font-semibold ${tone(m.endEquity - m.startEquity)}`}>₹{fmt.inr(m.endEquity, 0)}</span> after ₹{fmt.inr(m.costs, 0)} in charges and ₹{fmt.inr(m.slippage, 0)} of slippage.
       </p>
       {r.warnings.length > 0 && <ul className="list-disc space-y-1 pl-5 text-xs text-gold">{r.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
@@ -297,14 +322,52 @@ function ResultBody({ id, r }: { id: string; r: BacktestView }) {
           <SmallTable head={["Test period", "Settings chosen", "Yearly", "Sharpe", "Worst fall"]} rows={r.walkForward.folds.map((f) => [`${f.testFrom} to ${f.testTo}`, f.chosen, <span key="c" className={tone(f.test.cagrPct)}>{fmt.pct(f.test.cagrPct, 1)}</span>, fmt.n(f.test.sharpe), fmt.pct(-f.test.maxDrawdownPct, 1)])} />
         </div>
       )}
-      {r.sensitivity && (
-        <div>
-          <h3 className="mb-2 text-sm font-semibold">Settings sensitivity</h3>
-          <p className="mb-2 text-xs text-muted">Nearby settings should give similar results. A big swing means the result depends on luck in the exact numbers.</p>
-          <SmallTable head={["Variant", "Yearly", "Sharpe", "Worst fall", "Trades"]} rows={r.sensitivity.map((x) => [x.name, <span key="c" className={tone(x.metrics.cagrPct)}>{fmt.pct(x.metrics.cagrPct, 1)}</span>, fmt.n(x.metrics.sharpe), fmt.pct(-x.metrics.maxDrawdownPct, 1), x.metrics.positions])} />
-        </div>
-      )}
+      {r.sensitivity && r.strategies.length === 1 && <Variants r={r} />}
       <Trades id={id} r={r} />
+    </div>
+  );
+}
+
+/** Setting variants side by side, best out-of-sample Sharpe first, with a button to use one. */
+function Variants({ r }: { r: BacktestView }) {
+  const token = useAdminToken();
+  const qc = useQueryClient();
+  const id = r.strategies[0].id;
+  const [done, setDone] = useState<string | null>(null);
+  const apply = useMutation({
+    mutationFn: (params: Record<string, unknown>) => api(`/engine/strategies/${id}/params`, { method: "PUT", body: { params }, adminToken: token }),
+    onSuccess: (_d, params) => { setDone(JSON.stringify(params)); void qc.invalidateQueries({ queryKey: ["strategies"] }); void rememberSettings(); },
+  });
+  const rows = [...(r.sensitivity ?? [])].sort((a, b) => (b.outOfSample?.sharpe ?? -99) - (a.outOfSample?.sharpe ?? -99));
+  const best = rows[0];
+  return (
+    <div>
+      <h3 className="mb-2 text-sm font-semibold">Setting variants</h3>
+      <p className="mb-2 max-w-3xl text-xs text-muted">Each variant changes one or two settings. They are sorted by the Sharpe ratio of the last 30% of the period, the fairest test here. Prefer a variant that is also good over the whole period and has enough trades; a winner by a small margin may be luck.</p>
+      <div className="-mx-4 overflow-x-auto sm:-mx-5">
+        <table className="narrow tnum w-full min-w-[680px] text-sm [&_td]:align-top">
+          <thead className="text-left text-xs text-muted"><tr>{["Variant", "Sharpe (last 30%)", "Yearly (last 30%)", "Yearly (all)", "Worst fall", "Profit factor", "Trades"].map((h) => <th key={h} className="px-3 pb-2 font-medium first:pl-4 sm:first:pl-5">{h}</th>)}</tr></thead>
+          <tbody>{rows.map((x) => {
+            const current = x.name === "Current settings";
+            const applied = done === JSON.stringify(x.params);
+            return (
+              <tr key={x.name} className={`border-t border-line ${x === best ? "bg-gold/[0.05]" : ""}`}>
+                <td className="py-2 pl-4 pr-3 align-top sm:pl-5">
+                  <div className="flex flex-wrap items-center gap-2">{x.name}{x === best && <Chip tone="gold">Best</Chip>}</div>
+                  <div className="mt-1.5">{current ? <span className="text-xs text-dim">In use now</span> : applied ? <span className="text-xs text-up">Applied. New scans use these settings.</span> : <Button variant="quiet" className="px-2.5 py-1 text-xs" disabled={!token || apply.isPending} onClick={() => apply.mutate(x.params)}>Use these settings</Button>}</div>
+                </td>
+                <td className="px-3 py-2 font-semibold">{fmt.n(x.outOfSample?.sharpe)}</td>
+                <td className={`px-3 py-2 ${tone(x.outOfSample?.cagrPct)}`}>{fmt.pct(x.outOfSample?.cagrPct, 1)}</td>
+                <td className={`px-3 py-2 ${tone(x.metrics.cagrPct)}`}>{fmt.pct(x.metrics.cagrPct, 1)}</td>
+                <td className="px-3 py-2 text-down">{fmt.pct(-x.metrics.maxDrawdownPct, 1)}</td>
+                <td className="px-3 py-2">{fmt.n(x.metrics.profitFactor)}</td>
+                <td className="px-3 py-2">{x.metrics.positions}</td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+      </div>
+      <ErrorLine error={apply.error} />
     </div>
   );
 }

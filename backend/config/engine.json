@@ -39,7 +39,7 @@
       "enabled": true,
       "capitalPct": 50
     },
-    "trend-breakout": {
+    "ema-crossover": {
       "enabled": true,
       "capitalPct": 25
     },

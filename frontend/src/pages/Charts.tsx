@@ -23,7 +23,7 @@ const PANES: Record<PaneKey, string> = { rsi: "RSI 14", macd: "MACD", adx: "ADX 
 const DEFAULTS: Record<string, { overlays: Overlay[]; panes: PaneKey[] }> = {
   all: { overlays: ["ema9", "ema21", "sma50", "sma200"], panes: ["rsi", "macd"] },
   "multi-factor-momentum": { overlays: ["sma50", "sma200"], panes: ["rsi"] },
-  "trend-breakout": { overlays: ["sma20", "sma50", "sma150", "sma200"], panes: ["adx", "rsi", "macd"] },
+  "ema-crossover": { overlays: ["ema9", "ema21", "ema20", "ema50"], panes: ["rsi", "macd"] },
   "ema-pullback": { overlays: ["ema9", "ema20", "ema21", "ema50", "sma200"], panes: ["rsi", "atr"] },
 };
 const narrow = () => typeof window !== "undefined" && window.innerWidth < 640;
@@ -78,6 +78,7 @@ export function Charts() {
           {ORDER.map((id, k) => <option key={id} value={id}>{k + 1}. {d?.names[id] ?? SHORT[id]}</option>)}
         </Select>
         <Seg<"1D" | "1W"> label="Timeframe" value={tf} onChange={(v) => set("tf", v)} options={[{ value: "1D", label: "Daily" }, { value: "1W", label: "Weekly" }]} />
+        <Link to={`/backtest?symbol=${encodeURIComponent(symbol)}${strategy !== "all" ? `&strategy=${strategy}` : ""}`} className="text-sm text-gold underline">Backtest {symbol}</Link>
       </div>
       <ErrorLine error={q.error} />
 

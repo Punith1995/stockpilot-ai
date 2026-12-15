@@ -61,7 +61,7 @@ export interface PeriodReturn { period: string; returnPct: number; benchmarkPct:
 
 export interface BacktestView {
   strategies: { id: string; name: string; params: Record<string, ParamValue>; capitalShare: number }[];
-  universes: Group[]; capital: number; warnings: string[]; dataFrom: string; dataTo: string;
+  universes: Group[]; symbols: string[]; capital: number; warnings: string[]; dataFrom: string; dataTo: string;
   run: {
     from: string; to: string; metrics: Metrics; tradeCount: number; trades: Trade[];
     equity: { date: string; equity: number; drawdownPct: number }[];
@@ -71,7 +71,7 @@ export interface BacktestView {
   benchmark: Benchmark | null;
   split: { inSample: Metrics; outOfSample: Metrics; splitDate: string } | null;
   walkForward: { folds: { trainFrom: string; trainTo: string; testFrom: string; testTo: string; chosen: string; trainSharpe: number | null; test: Metrics }[]; combined: Metrics | null; note: string } | null;
-  sensitivity: { name: string; metrics: Metrics }[] | null;
+  sensitivity: { name: string; params: Record<string, ParamValue>; metrics: Metrics; outOfSample: Metrics | null }[] | null;
 }
 
 export interface LoadJob { id: string; status: "running" | "done" | "failed" | "cancelled"; years: number; total: number; done: number; failed: string[]; startedAt: string; finishedAt: string | null; error: string | null }
@@ -103,7 +103,7 @@ export interface Position extends StockTag {
 export interface Exposure {
   capital: number; equity: number; invested: number; investedPct: number; cash: number; openPositions: number; maxOpenPositions: number;
   bySector: { sector: string; value: number; pct: number }[];
-  byStrategy: { strategyId: string; value: number; pct: number; capitalPct: number; positions: number }[];
+  byStrategy: { strategyId: string; value: number; pct: number; capitalPct: number; positions: number; places: number }[];
 }
 export interface Regime {
   close: number; changePct: number | null; sma200: number | null; aboveSma200: boolean;
@@ -124,7 +124,8 @@ export interface ScanJob { id: string; status: "running" | "done" | "failed"; pr
 export interface ScanResult {
   finishedAt: string; groups: Group[]; lastDate: string; lookback: number; regime: Regime | null;
   strategies: { id: string; name: string; number: number; capitalShare: number }[];
-  signals: Signal[]; positions: Position[]; exposure: Exposure;
+  /** positions: open trades from the alerts; portfolioPositions: the portfolio within your limits. */
+  signals: Signal[]; positions: Position[]; portfolioPositions: Position[]; exposure: Exposure;
   ranking: MomentumRow[]; rankingTotal: number; stocks: StockRow[];
   skipped: { strategyId: string; strategyName: string; why: string }[]; warnings: string[];
 }
