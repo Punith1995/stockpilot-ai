@@ -232,12 +232,18 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
             trades: result.run.trades.slice(-500).map((t) => ({ ...t, entryDate: dayToIso(t.entryDay), exitDate: dayToIso(t.exitDay), strategyName: nameOf(t.strategyId) })),
             tradeCount: result.run.trades.length,
             open: result.run.open.map((o) => ({ ...o, entryDate: dayToIso(o.entryDay) })),
+            traded: tradedStocks(result),
             journal: result.run.journal.slice(-100).map((j) => ({ ...j, date: dayToIso(j.day) })),
           },
           split: result.split && { ...result.split, splitDate: dayToIso(result.split.splitDay) },
         },
       });
     } catch (e) { next(e); }
+  });
+
+  /** One traded stock of a backtest: candles around its trades, and every buy and sell. */
+  r.get("/engine/jobs/:id/chart/:symbol", (req, res, next) => {
+    try { res.json(engine.backtestChart(jobParam.parse(req.params.id), symbolParam.parse(req.params.symbol))); } catch (e) { next(e); }
   });
 
   const csvJob = (req: express.Request): BacktestResult => {
@@ -260,4 +266,14 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
   });
 
   return r;
+}
+
+/** Every stock a backtest traded: positions taken, profit after costs, and whether one is still open at the end. Most traded first. */
+export function tradedStocks(result: BacktestResult) {
+  const m = new Map<string, { symbol: string; positions: Set<string>; netPnl: number; open: boolean }>();
+  const row = (symbol: string) => { let x = m.get(symbol); if (!x) m.set(symbol, (x = { symbol, positions: new Set(), netPnl: 0, open: false })); return x; };
+  for (const t of result.run.trades) { const x = row(t.symbol); x.positions.add(t.positionId); x.netPnl += t.netPnl; }
+  for (const o of result.run.open) { const x = row(o.symbol); x.positions.add(o.positionId); x.open = true; }
+  return [...m.values()].map((x) => ({ symbol: x.symbol, trades: x.positions.size, netPnl: Math.round(x.netPnl), open: x.open }))
+    .sort((a, b) => b.trades - a.trades || a.symbol.localeCompare(b.symbol));
 }

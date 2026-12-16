@@ -13,7 +13,10 @@ import { computeMetrics, type Metrics } from "./metrics.js";
 /** Bars of history a strategy needs before its first trade (12-month momentum + 1 month skip, 200-day averages). */
 export const WARMUP_BARS = 280;
 
-export interface OpenMark { strategyId: string; symbol: string; qty: number; entryPrice: number; entryDay: number; lastClose: number; unrealized: number }
+export interface OpenMark {
+  positionId: string; strategyId: string; symbol: string; tag: string | null; qty: number; entryPrice: number; entryDay: number; lastClose: number; unrealized: number;
+  stop: number | null; initialStop: number | null; target1: number | null; target2: number | null;
+}
 
 export interface PeriodReturn { period: string; returnPct: number; benchmarkPct: number | null }
 
@@ -83,7 +86,11 @@ export function runRange(
     const b = data.bars.get(p.symbol)!;
     const i = data.last.get(p.symbol)![toD];
     const lastClose = i >= 0 ? b.c[i] : p.entryPrice;
-    return { strategyId: p.strategyId, symbol: p.symbol, qty: p.qty, entryPrice: p.entryPrice, entryDay: p.entryDay, lastClose, unrealized: Math.round((lastClose - p.entryPrice) * p.qty) };
+    const r2 = (x: number | null | undefined) => (x == null ? null : Math.round(x * 100) / 100);
+    return {
+      positionId: p.id, strategyId: p.strategyId, symbol: p.symbol, tag: p.tag, qty: p.qty, entryPrice: p.entryPrice, entryDay: p.entryDay, lastClose, unrealized: Math.round((lastClose - p.entryPrice) * p.qty),
+      stop: r2(p.stop), initialStop: r2(p.initialStop), target1: r2(p.target?.price), target2: r2(p.target?.secondPrice),
+    };
   });
   return {
     fromDay: data.days[fromD], toDay: data.days[toD],

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiUrl } from "../lib/api";
@@ -9,6 +9,7 @@ import { Button, Chip, Empty, Figure, LineChart, PageTitle, Panel, Progress, Seg
 import { SymbolSearch } from "../components/SymbolSearch";
 import { rememberSettings } from "../lib/settings-sync";
 import { Icon } from "../components/Icon";
+import { TradeChart } from "../components/TradeChart";
 import type { BacktestView, Benchmark, DataStatus, Group, Job, Leaderboard, Metrics, PeriodReturn, SettingsResponse } from "../types";
 
 const YEARS = 11;
@@ -289,6 +290,14 @@ function MetricGrid({ m, b }: { m: Metrics; b: Benchmark | null }) {
 
 function ResultBody({ id, r }: { id: string; r: BacktestView }) {
   const m = r.run.metrics, eq = r.run.equity;
+  // the trade chart opens on the stock of the newest trade; tapping a trade below shows that one
+  const newest = r.run.trades[r.run.trades.length - 1];
+  const [pick, setPick] = useState<{ symbol: string; positionId?: string } | null>(newest ? { symbol: newest.symbol, positionId: newest.positionId } : r.run.traded?.[0] ? { symbol: r.run.traded[0].symbol } : null);
+  const chartRef = useRef<HTMLDivElement>(null);
+  const show = (symbol: string, positionId?: string) => {
+    setPick({ symbol, positionId });
+    chartRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   return (
     <div className="flex flex-col gap-6">
       <p className="text-sm text-muted">
@@ -323,7 +332,8 @@ function ResultBody({ id, r }: { id: string; r: BacktestView }) {
         </div>
       )}
       {r.sensitivity && r.strategies.length === 1 && <Variants r={r} />}
-      <Trades id={id} r={r} />
+      <div ref={chartRef} className="scroll-mt-24"><TradeChart id={id} r={r} pick={pick} onPick={setPick} /></div>
+      <Trades id={id} r={r} onChart={show} />
     </div>
   );
 }
@@ -417,14 +427,14 @@ function Returns({ yearly, monthly, bench }: { yearly: PeriodReturn[]; monthly: 
 }
 const Cell = ({ children }: { children: React.ReactNode }) => <>{children}</>;
 
-function Trades({ id, r }: { id: string; r: BacktestView }) {
+function Trades({ id, r, onChart }: { id: string; r: BacktestView; onChart: (symbol: string, positionId: string) => void }) {
   const [n, setN] = useState(25);
   const trades = [...r.run.trades].reverse();
   const head = ["Stock", "Strategy", "Bought", "Sold", "Days", "Buy", "Stop", "Targets", "Sell", "Qty", "Charges", "Profit after costs", "Why it closed"];
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold">Trades <span className="tnum font-normal text-muted">({r.run.tradeCount}, newest first)</span></h3>
+        <h3 className="text-sm font-semibold">Trades <span className="tnum font-normal text-muted">({r.run.tradeCount}, newest first; tap a stock for its chart)</span></h3>
         <div className="flex flex-wrap gap-4 text-xs">
           {[["trades.csv", "Trades"], ["equity.csv", "Account value"], ["returns.csv", "Yearly and monthly returns"]].map(([f, t]) => (
             <a key={f} href={apiUrl(`/engine/jobs/${id}/${f}`)} className="inline-flex items-center gap-1 text-muted underline hover:text-fg"><Icon name="download" size={14} />{t} CSV</a>
@@ -437,7 +447,7 @@ function Trades({ id, r }: { id: string; r: BacktestView }) {
             <thead className="text-left text-xs text-muted"><tr>{head.map((h) => <th key={h} className="px-3 pb-2 font-medium first:pl-4 sm:first:pl-5">{h}</th>)}</tr></thead>
             <tbody>{trades.slice(0, n).map((t, k) => (
               <tr key={`${t.positionId}-${t.exitDate}-${k}`} className="border-t border-line">
-                <td className="py-2 pl-4 pr-3 font-semibold sm:pl-5">{t.symbol}</td>
+                <td className="py-2 pl-4 pr-3 font-semibold sm:pl-5"><button type="button" onClick={() => onChart(t.symbol, t.positionId)} className="inline-flex items-center gap-1 text-left text-gold underline decoration-gold/40 underline-offset-2" aria-label={`Chart of ${t.symbol}, trade of ${t.entryDate}`}>{t.symbol}<Icon name="chart" size={13} /></button></td>
                 <td className="px-3 py-2"><StrategyDot id={t.strategyId} /></td>
                 <td className="whitespace-nowrap px-3 py-2 text-muted">{t.entryDate}</td><td className="whitespace-nowrap px-3 py-2 text-muted">{t.exitDate}</td><td className="px-3 py-2">{t.daysHeld}</td>
                 <td className="px-3 py-2">{fmt.inr(t.entryPrice)}</td><td className="px-3 py-2 text-down">{fmt.inr(t.initialStop)}</td>

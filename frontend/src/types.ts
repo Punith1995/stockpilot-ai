@@ -65,7 +65,9 @@ export interface BacktestView {
   run: {
     from: string; to: string; metrics: Metrics; tradeCount: number; trades: Trade[];
     equity: { date: string; equity: number; drawdownPct: number }[];
-    open: { strategyId: string; symbol: string; qty: number; entryPrice: number; entryDate: string; lastClose: number; unrealized: number }[];
+    open: { positionId: string; strategyId: string; symbol: string; qty: number; entryPrice: number; entryDate: string; lastClose: number; unrealized: number }[];
+    /** Every stock the backtest traded, most traded first. */
+    traded?: { symbol: string; trades: number; netPnl: number; open: boolean }[];
     yearly: PeriodReturn[]; monthly: PeriodReturn[];
   };
   benchmark: Benchmark | null;
@@ -155,4 +157,17 @@ export interface StockReport extends StockTag {
   row: StockRow | null; momentum: (MomentumRow & { total: number }) | null;
   strategies: { strategyId: string; strategyName: string; number: number; status: StrategyStatus; checks: Check[]; watch: string | null; entry: string | null }[];
   signals: Signal[]; positions: Position[]; scannedAt: string | null;
+}
+
+/** One traded stock of a backtest, for the trade chart. */
+export interface BacktestTradePosition {
+  positionId: string; strategyId: string; strategyName: string; tag: string | null; open: boolean;
+  entryDate: string; entryPrice: number; qty: number; initialStop: number | null; target1: number | null; target2: number | null;
+  exits: { date: string; price: number; qty: number; reason: string; netPnl: number }[];
+  netPnl: number; returnPct: number; daysHeld: number;
+}
+export interface BacktestChart {
+  symbol: string; name: string | null; sector: string | null; from: string | null; to: string; note: string | null;
+  candles: Candle[]; ema9: Series; ema20: Series; ema21: Series; ema50: Series; sma50: Series; sma200: Series;
+  positions: BacktestTradePosition[];
 }

@@ -58,8 +58,8 @@ value and returns.
 |---|---|
 | Dashboard | Market status, Kite status, every fresh buy alert (entry, stop, target, quantity) and sell alert, open trades from the alerts with today's stop, the three strategies, top-ranked stocks, the portfolio within your limits and its sector exposure |
 | Signals | All, buy, exit and watch signals with filters for strategy, stock list, date and symbol, sorting by score or relative strength, the reasons behind each signal, CSV export, browser notifications |
-| Charts | Stock search by symbol or company name with suggestions; daily or weekly candles, volume, EMA 9/20/21/50, SMA 20/50/150/200, RSI, MACD, ADX, ATR (each strategy's own indicators by default), buy and exit markers, entry, stop and target lines |
-| Backtest | Price history, comparison and ranking, and a backtest form: strategy (or all three together), stock lists or chosen stocks, capital, period, settings |
+| Charts | Stock search by symbol or company name with suggestions; zoom and move buttons (the indicator panels follow); daily or weekly candles, volume, EMA 9/20/21/50, SMA 20/50/150/200, RSI, MACD, ADX, ATR (each strategy's own indicators by default), buy and exit markers, entry, stop and target lines |
+| Backtest | Price history, comparison and ranking, and a backtest form: strategy (or all three together), stock lists or chosen stocks, capital, period, settings. A trade chart for every traded stock: candles with a green arrow on each buy and a red arrow on each sell (partial sells too), the buy, stop and target lines of the chosen trade, zoom and move buttons, pinch to zoom, and next and previous trade |
 | Stocks | NIFTY 100, Midcap 150 and Smallcap 250 with trend, relative strength, momentum rank and each strategy's status; a page per stock with every strategy's conditions, momentum numbers, weekly trend and fundamentals |
 | Settings | Kite, admin token, capital and risk, market filter, strategies and capital split, stock lists, costs, data files, settings export and import |
 
