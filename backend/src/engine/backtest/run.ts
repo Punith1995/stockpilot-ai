@@ -75,13 +75,24 @@ export function periodReturns(data: Dataset, equity: EquityPoint[], startEquity:
 
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
-export function runRange(
-  cfg: EngineConfig, data: Dataset, instances: StrategyInstance[], fromD: number, toD: number, capital: number,
-  opts: { preps?: Map<string, unknown>; journalLimit?: number } = {},
-): RunResult {
+type RangeOpts = { preps?: Map<string, unknown>; journalLimit?: number };
+
+export function runRange(cfg: EngineConfig, data: Dataset, instances: StrategyInstance[], fromD: number, toD: number, capital: number, opts: RangeOpts = {}): RunResult {
   const state: BookState = newBookState("backtest", capital);
   const book = new Book(cfg, data, instances, state, { journalLimit: opts.journalLimit ?? 300, preps: opts.preps });
   book.run(fromD, toD);
+  return rangeResult(cfg, data, state, fromD, toD, capital);
+}
+
+/** runRange for the server: pauses now and then so health checks and other requests are answered during a long test. */
+export async function runRangeAsync(cfg: EngineConfig, data: Dataset, instances: StrategyInstance[], fromD: number, toD: number, capital: number, opts: RangeOpts = {}): Promise<RunResult> {
+  const state: BookState = newBookState("backtest", capital);
+  const book = new Book(cfg, data, instances, state, { journalLimit: opts.journalLimit ?? 300, preps: opts.preps });
+  await book.runAsync(fromD, toD);
+  return rangeResult(cfg, data, state, fromD, toD, capital);
+}
+
+function rangeResult(cfg: EngineConfig, data: Dataset, state: BookState, fromD: number, toD: number, capital: number): RunResult {
   const open: OpenMark[] = state.positions.map((p) => {
     const b = data.bars.get(p.symbol)!;
     const i = data.last.get(p.symbol)![toD];
@@ -135,9 +146,9 @@ export interface SplitResult { inSample: Metrics; outOfSample: Metrics; splitDay
 
 export async function inOutSample(cfg: EngineConfig, data: Dataset, inst: StrategyInstance[], fromD: number, toD: number, capital: number, oosFraction: number, preps?: Map<string, unknown>): Promise<SplitResult> {
   const split = fromD + Math.floor((toD - fromD) * (1 - oosFraction));
-  const a = runRange(cfg, data, inst, fromD, split, capital, { preps, journalLimit: 0 });
+  const a = await runRangeAsync(cfg, data, inst, fromD, split, capital, { preps, journalLimit: 0 });
   await tick();
-  const b = runRange(cfg, data, inst, split + 1, toD, capital, { preps, journalLimit: 0 });
+  const b = await runRangeAsync(cfg, data, inst, split + 1, toD, capital, { preps, journalLimit: 0 });
   return { inSample: a.metrics, outOfSample: b.metrics, splitDay: data.days[split] };
 }
 
@@ -156,7 +167,7 @@ export async function sensitivity(
   const splitDay = data.days[fromD + Math.floor((toD - fromD) * (1 - oosFraction))];
   for (const sc of [{ name: "Current settings", params: {} }, ...def.scenarios]) {
     const p = merge(sc.params as Record<string, unknown>);
-    const res = runRange(cfg, data, [{ def, params: p }], fromD, toD, capital, { preps: prepsFor(cache, data, def, p), journalLimit: 0 });
+    const res = await runRangeAsync(cfg, data, [{ def, params: p }], fromD, toD, capital, { preps: prepsFor(cache, data, def, p), journalLimit: 0 });
     rows.push({ name: sc.name, params: sc.params as Record<string, unknown>, metrics: res.metrics, outOfSample: tailMetrics(res, splitDay, cfg.backtest.riskFreePct) });
     await tick();
   }
@@ -201,11 +212,11 @@ export async function walkForward(
     let best: { name: string; params: Params; sharpe: number | null } | null = null;
     for (const sc of scenarios) {
       const p = merge(sc.params as Record<string, unknown>);
-      const m = runRange(cfg, data, [{ def, params: p }], tf, tt, capital, { preps: prepsFor(cache, data, def, p), journalLimit: 0 }).metrics;
+      const m = (await runRangeAsync(cfg, data, [{ def, params: p }], tf, tt, capital, { preps: prepsFor(cache, data, def, p), journalLimit: 0 })).metrics;
       if (!best || (m.sharpe ?? -Infinity) > (best.sharpe ?? -Infinity)) best = { name: sc.name, params: p, sharpe: m.sharpe };
       await tick();
     }
-    const test = runRange(cfg, data, [{ def, params: best!.params }], sf, st, capital, { preps: prepsFor(cache, data, def, best!.params), journalLimit: 0 });
+    const test = await runRangeAsync(cfg, data, [{ def, params: best!.params }], sf, st, capital, { preps: prepsFor(cache, data, def, best!.params), journalLimit: 0 });
     for (const p of test.equity) stitched.push({ day: p.day, equity: (p.equity / capital) * level, invested: (p.invested / capital) * level });
     level = stitched.length ? stitched[stitched.length - 1].equity : level;
     trades.push(...test.trades);
