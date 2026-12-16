@@ -5,7 +5,7 @@
  * Two kinds:
  *  - portfolio: on rebalance days, target weights for the whole holding list (multi-factor momentum),
  *    plus optional daily exits between rebalances
- *  - swing: per-stock entry and exit rules checked every day (EMA crossover, EMA pullback)
+ *  - swing: per-stock entry and exit rules checked every day (trend reversal, EMA pullback)
  *
  * Every strategy can also explain itself for one stock: the conditions it checked, whether they
  * passed, and whether the stock is a BUY or only worth watching.
