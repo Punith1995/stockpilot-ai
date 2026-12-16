@@ -19,8 +19,8 @@ const PANES: Record<PaneKey, string> = { rsi: "RSI 14", macd: "MACD", adx: "ADX 
 const DEFAULTS: Record<string, { overlays: Overlay[]; panes: PaneKey[] }> = {
   all: { overlays: ["ema9", "ema21", "sma50", "sma200"], panes: ["rsi", "macd"] },
   "multi-factor-momentum": { overlays: ["sma50", "sma200"], panes: ["rsi"] },
-  "momentum-swing": { overlays: ["sma50", "sma200"], panes: ["rsi"] },
-  "ema-pullback": { overlays: ["ema9", "ema20", "ema21", "ema50", "sma200"], panes: ["rsi", "atr"] },
+  "momentum-swing": { overlays: ["sma9", "sma21"], panes: ["rsi"] },
+  "ema-cross": { overlays: ["ema20", "ema50"], panes: ["rsi", "macd"] },
 };
 const narrow = () => typeof window !== "undefined" && window.innerWidth < 640;
 

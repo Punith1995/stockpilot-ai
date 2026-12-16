@@ -9,7 +9,7 @@ import { fundamentalsTable } from "../src/engine/data/reference.js";
 import { mergeParams, STRATEGIES } from "../src/engine/strategies/index.js";
 import { MOMENTUM_DEFAULTS, momentumPrep, momentumTable } from "../src/engine/strategies/momentum.js";
 import { momentumSwing } from "../src/engine/strategies/momentum-swing.js";
-import { emaPullback, lastSwingLow } from "../src/engine/strategies/ema-pullback.js";
+import { crossAgo, emaCross } from "../src/engine/strategies/ema-cross.js";
 import { weeklySeries, weekday } from "../src/engine/strategies/weekly.js";
 import { runScan } from "../src/engine/scan.js";
 import type { StrategyCtx } from "../src/engine/strategy.js";
@@ -47,28 +47,16 @@ function breakoutMarket(volume: number): Dataset {
   return dataset([barsFromCloses("Z", c, c.map((_, i) => (i === c.length - 1 ? volume : 1000)), 0.8)], { index: flatIndex(c.length) });
 }
 
-/** Uptrend, an 8-day dip, then a rise until the 9 EMA crosses back above the 21 EMA (bar k), on 2× volume. */
-function crossoverMarket(): Dataset {
-  const c = trend(300);
-  for (let i = 0; i < 8; i++) c.push(c[c.length - 1] * 0.994);
-  for (let i = 0; i < 15; i++) c.push(c[c.length - 1] * 1.006);
-  const e9 = ema(Float64Array.from(c), 9), e21 = ema(Float64Array.from(c), 21);
-  let k = 301;
-  while (!(e9[k - 1] <= e21[k - 1] && e9[k] > e21[k])) k++;
-  const cc = c.slice(0, k + 1);
-  return dataset([barsFromCloses("Z", cc, cc.map((_, i) => (i === k ? 2000 : 1000)), 0.8)], { index: flatIndex(cc.length) });
-}
-
-/** Uptrend, a 4-day pullback to the 20 EMA, then a green reversal candle on 1.8× volume. */
-function pullbackMarket(lastVolume = 1800): Dataset {
-  const c = trend(300);
-  for (let i = 0; i < 4; i++) c.push(c[c.length - 1] * 0.99);
-  const P = barsFromCloses("P", c, undefined, 0.8);
-  const rows: Row[] = [];
-  for (let i = 0; i < P.length; i++) rows.push([P.o[i], P.h[i], P.l[i], P.c[i], 1000]);
-  const pc = c[c.length - 1];
-  rows.push([pc * 0.998, pc * 1.017, pc * 0.995, pc * 1.015, lastVolume]);
-  return dataset([bars("P", rows)], { index: flatIndex(rows.length) });
+/** A steady leader, a 30-candle decline (the 20 EMA falls under the 50 EMA), then a rise until the 20 EMA crosses back above the 50 EMA (the last candle), then `after` more rising candles. */
+function crossMarket(after = 0): Dataset {
+  const c = trend(250);
+  for (let i = 0; i < 30; i++) c.push(c[c.length - 1] * 0.994);
+  for (let i = 0; i < 120; i++) c.push(c[c.length - 1] * 1.006);
+  const e20 = ema(Float64Array.from(c), 20), e50 = ema(Float64Array.from(c), 50);
+  let k = 281;
+  while (!(e20[k - 1] <= e50[k - 1] && e20[k] > e50[k])) k++;
+  const cc = c.slice(0, k + 1 + after);
+  return dataset([barsFromCloses("Z", cc, undefined, 0.8)], { index: flatIndex(cc.length) });
 }
 
 /** Eight stocks with different trends over 320 days; F falls. Index drifts up slowly. */
@@ -151,18 +139,21 @@ describe("strategy 1: multi-factor momentum", () => {
 
 // ------------------------------------------------------------------ strategy 2
 
+/** Strategy 2's ranking: strategy 1's, with the 9 and 21-day SMAs for the trend. */
+const SWING_MP = { ...MOMENTUM_DEFAULTS, minTradedValueCr: 0, fastSma: 9, slowSma: 21, ma200RisingDays: 3, trendRule: "fastAboveSlow" };
+
 describe("strategy 2: momentum swing", () => {
   it("trades only the top of strategy 1's momentum ranking", () => {
     const data = momentumMarket();
     const ctx = ctxFor("momentum-swing", data, { topRank: 2 });
-    const t = momentumTable(data, ctx.d, { ...MOMENTUM_DEFAULTS, minTradedValueCr: 0 }, momentumPrep(data, { ...MOMENTUM_DEFAULTS, minTradedValueCr: 0 }));
+    const t = momentumTable(data, ctx.d, SWING_MP, momentumPrep(data, SWING_MP));
     const top = momentumSwing.explain!(ctx, t.ranked[0].symbol)!;
     expect(passed(top.checks, /Momentum rank 1 of/)).toBe(true);
     const third = momentumSwing.explain!(ctx, t.ranked[2].symbol)!;
     expect(passed(third.checks, /Momentum rank 3 of/)).toBe(false);
     expect(third.entry).toBeNull();
-    const f = momentumSwing.explain!(ctx, "F")!; // fails the 200-day SMA filter, as in strategy 1
-    expect(passed(f.checks, /200-day SMA \(/)).toBe(false);
+    const f = momentumSwing.explain!(ctx, "F")!; // falling: fails the momentum filters, as in strategy 1
+    expect(passed(f.checks, /Momentum positive/)).toBe(false);
     expect(f.checks.some((c) => /Momentum rank/.test(c.label))).toBe(false);
     expect(f.entry).toBeNull();
   });
@@ -171,8 +162,10 @@ describe("strategy 2: momentum swing", () => {
     const data = dipMarket();
     const ev = momentumSwing.explain!(ctxFor("momentum-swing", data), "Z")!;
     expect(ev.entry).not.toBeNull();
-    for (const re of [/Close above the 50-day SMA/, /Stronger than NIFTY 50/, /Momentum positive/, /Momentum rank 1 of 1/, /^Dip turned up: RSI\(2\)/, /First signal/, /Stop 1.5 ATR/]) expect(passed(ev.checks, re)).toBe(true);
+    for (const re of [/9-day SMA above the 21-day SMA/, /21-day SMA rising over 3 days/, /Stronger than NIFTY 50/, /Momentum positive/, /Momentum rank 1 of 1/, /^Dip turned up: RSI\(2\)/, /First signal/, /Stop 1.5 ATR/]) expect(passed(ev.checks, re)).toBe(true);
     expect(ev.entry!.tag).toBe("Dip");
+    expect(ev.checks.some((c) => /Close above the (9|21)-day SMA/.test(c.label))).toBe(false); // a dip may close under the averages
+    expect(ev.checks.some((c) => /50-day|200-day/.test(c.label))).toBe(false);
     expect(ev.entry!.stop!.atrMult).toBe(1.5);
     expect(ev.entry!.target).toEqual({ r: 1.5, fraction: 0.5, breakeven: true, secondR: 3 });
     expect(ev.entry!.maxHoldDays).toBe(10);
@@ -212,11 +205,11 @@ describe("strategy 2: momentum swing", () => {
     const data = momentumMarket();
     const ctx = ctxFor("momentum-swing", data, { keepRank: 2 });
     const market = (ctx.prep as { market: unknown }).market;
-    const t = momentumTable(data, ctx.d, { ...MOMENTUM_DEFAULTS, minTradedValueCr: 0 }, momentumPrep(data, { ...MOMENTUM_DEFAULTS, minTradedValueCr: 0 }));
+    const t = momentumTable(data, ctx.d, SWING_MP, momentumPrep(data, SWING_MP));
     const env = (sym: string) => ({ ctx, b: data.bars.get(sym)!, i: data.bars.get(sym)!.length - 1, symbol: sym });
     expect(momentumSwing.rules.exit(null as never, env(t.ranked[0].symbol), {} as never, market)).toBeNull();
     expect(momentumSwing.rules.exit(null as never, env(t.ranked[2].symbol), {} as never, market)?.reason).toBe(`momentum rank 3 is outside the top 2`);
-    expect(momentumSwing.rules.exit(null as never, env("F"), {} as never, market)?.reason).toMatch(/^no longer eligible: close above the (50|200)-day sma/);
+    expect(momentumSwing.rules.exit(null as never, env("F"), {} as never, market)?.reason).toMatch(/^no longer eligible: /);
   });
 
   it("trails the rest after target 1", () => {
@@ -231,7 +224,7 @@ describe("strategy 2: momentum swing", () => {
   });
 });
 
-describe("strategy 3: EMA trend pullback", () => {
+describe("weekly candles", () => {
   it("only uses complete weeks: a week counts from its Friday, or from the next week after a Friday holiday", () => {
     const mon = DAY0 + 3; // DAY0 is a Friday
     expect(weekday(mon)).toBe(1);
@@ -242,44 +235,84 @@ describe("strategy 3: EMA trend pullback", () => {
     expect([...w.completeAt]).toEqual([-1, -1, -1, -1, 0, 0, 0, 0, 0, 1]);
     expect(w.c[1]).toBe(18); // the holiday week closes on its Thursday
   });
+});
 
-  it("buys a 9/21 EMA crossover in a weekly and daily uptrend", () => {
-    const ev = emaPullback.explain!(ctxFor("ema-pullback", crossoverMarket()), "Z")!;
-    expect(ev.entry?.tag).toBe("Crossover");
+describe("strategy 3: EMA 20/50 crossover", () => {
+  it("counts candles since the cross, and needs the 20 EMA still above", () => {
+    const fast = Float64Array.from([1, 1, 3, 3, 3, 3]), slow = Float64Array.from([2, 2, 2, 2, 2, 2]);
+    expect(crossAgo(fast, slow, 2, 2)).toBe(0);
+    expect(crossAgo(fast, slow, 3, 2)).toBe(1);
+    expect(crossAgo(fast, slow, 4, 2)).toBe(-1); // 2 candles ago: outside the window
+    expect(crossAgo(Float64Array.from([1, 3, 1]), Float64Array.from([2, 2, 2]), 2, 2)).toBe(-1); // crossed back down
+  });
+
+  it("alerts when the 20 EMA crosses above the 50 EMA, with a 2 ATR stop, target 1 at 2R (half) and target 2 at 3R (the rest)", () => {
+    const data = crossMarket();
+    const ev = emaCross.explain!(ctxFor("ema-cross", data), "Z")!;
+    expect(ev.entry).not.toBeNull();
+    for (const re of [/^20 EMA crossed above the 50 EMA today/, /Close above the 20 EMA/, /RSI\(14\)/, /Stop 2 ATR/]) expect(passed(ev.checks, re)).toBe(true);
+    expect(ev.entry!.tag).toBe("20/50 cross");
+    expect(ev.entry!.stop!.atrMult).toBe(2);
     expect(ev.entry!.target).toEqual({ r: 2, fraction: 0.5, breakeven: true, secondR: 3 });
-    expect(passed(ev.checks, /Weekly close above/)).toBe(true);
+    expect(ev.entry!.reason).toMatch(/sell half near [\d,.]+ \(target 1\), the rest near [\d,.]+ \(target 2\), stop [\d,.]+/);
   });
 
-  it("buys a pullback to the 20 EMA that closes back above it on a bullish reversal candle", () => {
-    const ev = emaPullback.explain!(ctxFor("ema-pullback", pullbackMarket()), "P")!;
-    expect(ev.entry?.tag).toBe("Pullback");
-    expect(emaPullback.explain!(ctxFor("ema-pullback", pullbackMarket(), { entryMethod: "crossover" }), "P")!.entry).toBeNull();
-    const quiet = emaPullback.explain!(ctxFor("ema-pullback", pullbackMarket(900)), "P")!; // volume below average
-    expect(quiet.entry).toBeNull();
-    expect(passed(quiet.checks, /Volume/)).toBe(false);
+  it("keeps the cross for 1 or 2 candles but gives one alert per cross", () => {
+    const data = crossMarket(1);
+    const last = data.days.length - 1;
+    expect(emaCross.explain!(ctxFor("ema-cross", data, {}, last - 1), "Z")!.entry).not.toBeNull();
+    const next = emaCross.explain!(ctxFor("ema-cross", data), "Z")!;
+    expect(passed(next.checks, /crossed above the 50 EMA 1 candle ago/)).toBe(true);
+    expect(next.entry).toBeNull(); // already alerted yesterday
+    expect(emaCross.explain!(ctxFor("ema-cross", data, { window: 1 }), "Z")!.checks[0].pass).toBe(false);
+    expect(emaCross.explain!(ctxFor("ema-cross", crossMarket(2)), "Z")!.checks[0].pass).toBe(false); // 2 candles ago: too old
   });
 
-  it("stop: the higher of 2 ATR and a confirmed swing low at least 1 ATR below; rejects risk above the limit", () => {
-    const rows: Row[] = [[10, 11, 9, 10, 1], [10, 11, 8, 10, 1], [10, 11, 6, 10, 1], [10, 11, 7, 10, 1], [10, 11, 8.5, 10, 1], [10, 11, 9, 10, 1]];
-    expect(lastSwingLow(bars("S", rows), 5, 10)).toBe(6);
-    expect(lastSwingLow(bars("S", rows), 3, 10)).toBeNull(); // not confirmed yet: needs two higher lows after it
-    const ev = emaPullback.explain!(ctxFor("ema-pullback", pullbackMarket(), { maxRiskPct: 1 }), "P")!;
+  it("applies the optional filters only when switched on", () => {
+    const data = crossMarket();
+    expect(emaCross.explain!(ctxFor("ema-cross", data), "Z")!.checks.length).toBe(5);
+    const all = emaCross.explain!(ctxFor("ema-cross", data, { trendFilter: "above200", leadersOnly: true, volMult: 1.5 }), "Z")!;
+    expect(all.checks.length).toBe(8);
+    expect(passed(all.checks, /Volume/)).toBe(false);
+    expect(all.entry).toBeNull();
+  });
+
+  it("rejects a cross whose stop would be too far away, and watches a 20 EMA closing in on the 50 EMA", () => {
+    const ev = emaCross.explain!(ctxFor("ema-cross", crossMarket(), { maxStopPct: 0.5 }), "Z")!;
     expect(ev.entry).toBeNull();
-    expect(ev.watch).toMatch(/rejected/);
+    expect(ev.watch).toMatch(/^cross rejected: stop 2 atr/);
+    const data = crossMarket();
+    const before = emaCross.explain!(ctxFor("ema-cross", data, {}, data.days.length - 2), "Z")!;
+    expect(before.watch).toMatch(/^20 EMA is [\d.]+% below the 50 EMA and closing in/);
   });
 
-  it("sells when the 9 EMA falls below the 21 EMA", () => {
-    const base = crossoverMarket();
-    const z = base.bars.get("Z")!;
-    const closes = [...z.c];
-    for (let i = 0; i < 25; i++) closes.push(closes[closes.length - 1] * 0.993);
-    const data = dataset([barsFromCloses("Z", closes, closes.map((_, i) => (i === z.length - 1 ? 2000 : 1000)), 0.8)], { index: flatIndex(closes.length) });
-    const book = new Book(testConfig(), data, [{ def: def("ema-pullback"), params: mergeParams(def("ema-pullback"), LIQ, { entryMethod: "crossover" }) }], newBookState("e", 1_000_000), { journalLimit: 100, recordSignals: true });
-    book.run(z.length - 1, data.days.length - 1);
+  it("sells half at target 1 and the rest at target 2", () => {
+    const data = crossMarket(40);
+    const k = data.days.length - 1 - 40;
+    const book = new Book(testConfig(), data, [{ def: def("ema-cross"), params: mergeParams(def("ema-cross"), LIQ) }], newBookState("x", 1_000_000), { journalLimit: 100 });
+    book.run(k, data.days.length - 1);
     const t = book.state.trades.filter((x) => x.symbol === "Z");
-    expect(t.length).toBeGreaterThan(0);
-    expect(t[t.length - 1].exitReason).toMatch(/9 EMA fell below the 21 EMA|stop|50 EMA|weekly/);
-    expect(t[t.length - 1].remainingQty).toBe(0);
+    expect(t.map((x) => x.exitReason)).toEqual(["target", "second target"]);
+    expect(t[0].positionId).toBe(t[1].positionId); // two halves of one position
+    expect(t[0].remainingQty).toBe(t[1].qty);
+    expect(t[1].remainingQty).toBe(0);
+    expect(t[1].exitPrice).toBeGreaterThan(t[0].exitPrice);
+  });
+
+  it("sells everything on a close below the 50 EMA, or when the 20 EMA crosses back below the 50 EMA", () => {
+    const base = crossMarket(5);
+    const z0 = base.bars.get("Z")!;
+    const closes = [...z0.c];
+    for (let i = 0; i < 60; i++) closes.push(closes[closes.length - 1] * 0.992);
+    const data = dataset([barsFromCloses("Z", closes, undefined, 0.8)], { index: flatIndex(closes.length) });
+    const z = data.bars.get("Z")!;
+    const e20 = ema(z.c, 20), e50 = ema(z.c, 50);
+    const params = mergeParams(def("ema-cross"), LIQ);
+    const s = emaCross.rules.prepareSymbol(z, params);
+    let j = z0.length; while (!(z.c[j] < e50[j])) j++;
+    expect(emaCross.rules.exit(s, { ctx: ctxFor("ema-cross", data, {}, j), b: z, i: j, symbol: "Z" }, {} as never, null)?.reason).toMatch(/^closed below the 50 EMA/);
+    let x = z0.length; while (!(e20[x - 1] >= e50[x - 1] && e20[x] < e50[x])) x++;
+    expect(emaCross.rules.exit(s, { ctx: ctxFor("ema-cross", data, { exitBelowSlow: false }, x), b: z, i: x, symbol: "Z" }, {} as never, null)?.reason).toBe("20 EMA crossed below the 50 EMA");
   });
 });
 
@@ -311,7 +344,7 @@ describe("daily scan", () => {
     const risk = buy.levels!.entry - buy.levels!.stop!;
     expect(buy.sizing!.qty).toBe(Math.min(Math.floor(10_000 / risk), Math.floor(200_000 / buy.levels!.entry)));
     expect(buy.sizing!.maxLoss).toBeCloseTo(buy.sizing!.qty * risk, 0);
-    expect(buy.checks.length).toBe(11);
+    expect(buy.checks.length).toBe(9);
     expect(new Set(res.signals.map((s) => s.key)).size).toBe(res.signals.length);
     expect(res.stocks.find((s) => s.symbol === "Z")!.strategies[0].status).toBe("BUY");
     expect(res.exposure.maxOpenPositions).toBe(10);

@@ -536,7 +536,7 @@ export class Engine {
       symbol, name: this.lists.nameOf(symbol), group: this.lists.groupOf(symbol), sector: this.lists.sectorOf(symbol), timeframe: tf,
       candles: barsToCandles(b).slice(from),
       ema9: slice(ema(b.c, 9)), ema20: slice(ema(b.c, 20)), ema21: slice(ema(b.c, 21)), ema50: slice(ema(b.c, 50)),
-      sma20: slice(sma(b.c, 20)), sma50: slice(sma(b.c, 50)), sma150: slice(sma(b.c, 150)), sma200: slice(sma(b.c, 200)),
+      sma9: slice(sma(b.c, 9)), sma21: slice(sma(b.c, 21)), sma20: slice(sma(b.c, 20)), sma50: slice(sma(b.c, 50)), sma150: slice(sma(b.c, 150)), sma200: slice(sma(b.c, 200)),
       rsi14: slice(rsi(b.c, 14)), macd: slice(m.line), macdSignal: slice(m.signal), macdHist: slice(m.hist),
       adx14: slice(dx.adx), atr14: slice(atr(b.h, b.l, b.c, 14)),
       markers, markerSource: this.scan ? "scan" : "none", scannedAt: this.scan?.finishedAt ?? null,
@@ -592,7 +592,8 @@ export class Engine {
       symbol, name: this.lists.nameOf(symbol), sector: this.lists.sectorOf(symbol), from: result.run.fromDay != null ? dayToIso(result.run.fromDay) : null, to: dayToIso(result.run.toDay),
       note: firstDay < b.day[0] ? `Prices before ${dayToIso(b.day[0])} are no longer loaded, so older trades are not on the chart. Run the backtest again to see them.` : null,
       candles: barsToCandles(b).slice(from, to + 1),
-      ema9: slice(ema(b.c, 9)), ema20: slice(ema(b.c, 20)), ema21: slice(ema(b.c, 21)), ema50: slice(ema(b.c, 50)), sma50: slice(sma(b.c, 50)), sma200: slice(sma(b.c, 200)),
+      ema9: slice(ema(b.c, 9)), ema20: slice(ema(b.c, 20)), ema21: slice(ema(b.c, 21)), ema50: slice(ema(b.c, 50)),
+      sma9: slice(sma(b.c, 9)), sma21: slice(sma(b.c, 21)), sma50: slice(sma(b.c, 50)), sma200: slice(sma(b.c, 200)),
       positions,
     };
   }
@@ -633,7 +634,7 @@ const isoDay = (iso: string) => {
 };
 
 /** Strategies an older version of the app had, and the strategy that took their place. */
-const REPLACED_BY: Record<string, StrategyId> = { "trend-breakout": "momentum-swing", "ema-crossover": "momentum-swing", "trend-reversal": "momentum-swing" };
+const REPLACED_BY: Record<string, StrategyId> = { "trend-breakout": "momentum-swing", "ema-crossover": "momentum-swing", "trend-reversal": "momentum-swing", "ema-pullback": "ema-cross" };
 
 /**
  * A file from an older version may name strategies that no longer exist (e.g. ema-crossover): leave those

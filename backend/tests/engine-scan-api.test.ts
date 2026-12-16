@@ -51,7 +51,7 @@ async function lists(symbols: string[]): Promise<IndexLists> {
   return l;
 }
 
-const NO_LIQ = { strategies: { "multi-factor-momentum": { minTradedValueCr: 0 }, "momentum-swing": { minTradedValueCr: 0 }, "ema-pullback": { minTradedValueCr: 0 } } };
+const NO_LIQ = { strategies: { "multi-factor-momentum": { minTradedValueCr: 0 }, "momentum-swing": { minTradedValueCr: 0 }, "ema-cross": { minTradedValueCr: 0 } } };
 
 describe("daily scan", () => {
   it("replays the enabled strategies together and reports BUY, EXIT and WATCH alerts, positions, exposure, ranking and stock rows", async () => {
@@ -63,7 +63,7 @@ describe("daily scan", () => {
     const s = engine.scan!;
     expect(s.lastDay).toBe(end);
     expect(s.regime!.maPeriod).toBe(200);
-    expect(s.strategies.map((x) => x.id)).toEqual(["multi-factor-momentum", "momentum-swing", "ema-pullback"]);
+    expect(s.strategies.map((x) => x.id)).toEqual(["multi-factor-momentum", "momentum-swing", "ema-cross"]);
     expect(s.strategies.map((x) => x.capitalShare)).toEqual([0.5, 0.25, 0.25]);
     expect(s.signals.length).toBeGreaterThan(0);
     for (const x of s.signals) {
@@ -87,9 +87,9 @@ describe("daily scan", () => {
     const weekly = await engine.chart("AAA", "1W");
     expect(weekly.candles.length).toBeGreaterThan(50);
     const report = await engine.stock("AAA");
-    expect(report.strategies.map((x) => x.strategyId)).toEqual(["multi-factor-momentum", "momentum-swing", "ema-pullback"]);
+    expect(report.strategies.map((x) => x.strategyId)).toEqual(["multi-factor-momentum", "momentum-swing", "ema-cross"]);
     expect(report.strategies[1].checks.length).toBeGreaterThanOrEqual(3);
-    expect(report.strategies[2].checks.length).toBeGreaterThan(5);
+    expect(report.strategies[2].checks.length).toBe(5);
     expect(report.momentum).not.toBeNull();
     // search by symbol, and a backtest of chosen stocks only
     expect((await engine.searchSymbols("aaa"))[0].symbol).toBe("AAA");
@@ -211,14 +211,14 @@ describe("API", () => {
 
   it("lists exactly the three strategies, each enabled with its capital share", async () => {
     const res = await request(app).get("/api/v1/engine/strategies");
-    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["multi-factor-momentum", "momentum-swing", "ema-pullback"]);
+    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["multi-factor-momentum", "momentum-swing", "ema-cross"]);
     expect(res.body.items.map((s: { capitalPct: number }) => s.capitalPct)).toEqual([50, 25, 25]);
     expect(res.body.items.every((s: { enabled: boolean }) => s.enabled)).toBe(true);
   });
 
   it("needs the admin token to scan, change settings or restore a session", async () => {
     expect((await request(app).post("/api/v1/engine/scan").send({})).status).toBe(401);
-    expect((await request(app).put("/api/v1/engine/strategies/ema-pullback/params").send({ params: { rsiMin: 55 } })).status).toBe(401);
+    expect((await request(app).put("/api/v1/engine/strategies/ema-cross/params").send({ params: { rsiMin: 55 } })).status).toBe(401);
     expect((await request(app).put("/api/v1/engine/settings").send({ capital: 500000 })).status).toBe(401);
     expect((await request(app).post("/api/v1/engine/settings/import").send({})).status).toBe(401);
     expect((await request(app).post("/api/v1/broker/session-restore").send({ blob: "x".repeat(30) })).status).toBe(401);
@@ -235,28 +235,31 @@ describe("API", () => {
     expect(ok.status).toBe(200);
     expect(ok.body.edited).toBe(true);
     expect(ok.body.settings.risk.maxOpenPositions).toBe(12);
-    await request(app).put("/api/v1/engine/strategies/ema-pullback/params").set(H).send({ params: { rsiMin: 55 } });
+    await request(app).put("/api/v1/engine/strategies/ema-cross/params").set(H).send({ params: { rsiMin: 55 } });
     const file = (await request(app).get("/api/v1/engine/settings/export")).body;
     expect(file.settings.capital).toBe(500000);
-    expect(file.strategyParams["ema-pullback"].rsiMin).toBe(55);
+    expect(file.strategyParams["ema-cross"].rsiMin).toBe(55);
     await request(app).delete("/api/v1/engine/settings").set(H);
     expect((await request(app).get("/api/v1/engine/settings")).body.settings.capital).toBe(1000000);
     const back = await request(app).post("/api/v1/engine/settings/import").set(H).send(file);
     expect(back.status).toBe(200);
     expect(back.body.settings.universes.small).toBe(false);
-    const ema = (await request(app).get("/api/v1/engine/strategies")).body.items.find((x: { id: string }) => x.id === "ema-pullback");
+    const ema = (await request(app).get("/api/v1/engine/strategies")).body.items.find((x: { id: string }) => x.id === "ema-cross");
     expect(ema.params.rsiMin).toBe(55);
     // a file from before the change still imports: the retired trend-breakout entry is left out
-    const old = { ...file, settings: { ...file.settings, strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "trend-breakout": { enabled: true, capitalPct: 25 }, "ema-pullback": { enabled: true, capitalPct: 25 } } }, strategyParams: { ...file.strategyParams, "trend-breakout": { rsMin: 80 } } };
+    const old = { ...file, settings: { ...file.settings, strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "trend-breakout": { enabled: true, capitalPct: 25 }, "ema-cross": { enabled: true, capitalPct: 25 } } }, strategyParams: { ...file.strategyParams, "trend-breakout": { rsMin: 80 } } };
     expect((await request(app).post("/api/v1/engine/settings/import").set(H).send(old)).status).toBe(200);
     // and so does one saved while the EMA crossover was strategy 2 (the browser copy restored after a restart)
-    const cross = { ...file, settings: { ...file.settings, strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 60 }, "ema-crossover": { enabled: false, capitalPct: 20 }, "ema-pullback": { enabled: true, capitalPct: 20 } } }, strategyParams: { "ema-crossover": { stopAtr: 3 } } };
+    const cross = { ...file, settings: { ...file.settings, strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 60 }, "ema-crossover": { enabled: false, capitalPct: 20 }, "ema-cross": { enabled: true, capitalPct: 20 } } }, strategyParams: { "ema-crossover": { stopAtr: 3 } } };
     expect((await request(app).post("/api/v1/engine/settings/import").set(H).send(cross)).status).toBe(200);
     const now = (await request(app).get("/api/v1/engine/settings")).body.settings.strategyControl;
     expect(now["multi-factor-momentum"].capitalPct).toBe(60);
     expect(now["momentum-swing"]).toEqual({ enabled: true, capitalPct: 20 }); // strategy 2's share, switched on
-    expect(withoutRetiredStrategies({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "trend-reversal": { enabled: false, capitalPct: 30 }, "ema-pullback": { enabled: true, capitalPct: 20 } } }))
-      .toEqual({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "momentum-swing": { enabled: true, capitalPct: 30 }, "ema-pullback": { enabled: true, capitalPct: 20 } } });
+    expect(withoutRetiredStrategies({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "trend-reversal": { enabled: false, capitalPct: 30 }, "ema-cross": { enabled: true, capitalPct: 20 } } }))
+      .toEqual({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "momentum-swing": { enabled: true, capitalPct: 30 }, "ema-cross": { enabled: true, capitalPct: 20 } } });
+    // strategy 3 was the EMA trend pullback: its share goes to the EMA 20/50 crossover
+    expect(withoutRetiredStrategies({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "momentum-swing": { enabled: true, capitalPct: 30 }, "ema-pullback": { enabled: false, capitalPct: 20 } } }))
+      .toEqual({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "momentum-swing": { enabled: true, capitalPct: 30 }, "ema-cross": { enabled: true, capitalPct: 20 } } });
     expect(withoutRetiredStrategies({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 90 }, "ema-crossover": { enabled: true, capitalPct: 25 } } })).toEqual({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 90 }, "momentum-swing": { enabled: true, capitalPct: 10 } } });
     await request(app).delete("/api/v1/engine/settings").set(H);
   });
@@ -265,7 +268,7 @@ describe("API", () => {
     const scan = await request(app).post("/api/v1/engine/scan").set(H).send({});
     expect(scan.status).toBe(409);
     expect(scan.body.error.message).toMatch(/lists|Kite/);
-    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["ema-pullback"] })).body.error.code).toBe("NO_HISTORY");
+    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["ema-cross"] })).body.error.code).toBe("NO_HISTORY");
     expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["confluence"] })).status).toBe(404); // no such strategy
     expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["momentum-swing"], symbols: ["TCS"] })).status).toBe(409); // needs Kite for the prices
     expect((await request(app).get("/api/v1/engine/symbols?q=aaa")).body.items).toEqual([]);
