@@ -51,7 +51,7 @@ async function lists(symbols: string[]): Promise<IndexLists> {
   return l;
 }
 
-const NO_LIQ = { strategies: { "multi-factor-momentum": { minTradedValueCr: 0 }, "trend-reversal": { minTradedValueCr: 0 }, "ema-pullback": { minTradedValueCr: 0 } } };
+const NO_LIQ = { strategies: { "multi-factor-momentum": { minTradedValueCr: 0 }, "momentum-swing": { minTradedValueCr: 0 }, "ema-pullback": { minTradedValueCr: 0 } } };
 
 describe("daily scan", () => {
   it("replays the enabled strategies together and reports BUY, EXIT and WATCH alerts, positions, exposure, ranking and stock rows", async () => {
@@ -63,7 +63,7 @@ describe("daily scan", () => {
     const s = engine.scan!;
     expect(s.lastDay).toBe(end);
     expect(s.regime!.maPeriod).toBe(200);
-    expect(s.strategies.map((x) => x.id)).toEqual(["multi-factor-momentum", "trend-reversal", "ema-pullback"]);
+    expect(s.strategies.map((x) => x.id)).toEqual(["multi-factor-momentum", "momentum-swing", "ema-pullback"]);
     expect(s.strategies.map((x) => x.capitalShare)).toEqual([0.5, 0.25, 0.25]);
     expect(s.signals.length).toBeGreaterThan(0);
     for (const x of s.signals) {
@@ -87,13 +87,13 @@ describe("daily scan", () => {
     const weekly = await engine.chart("AAA", "1W");
     expect(weekly.candles.length).toBeGreaterThan(50);
     const report = await engine.stock("AAA");
-    expect(report.strategies.map((x) => x.strategyId)).toEqual(["multi-factor-momentum", "trend-reversal", "ema-pullback"]);
+    expect(report.strategies.map((x) => x.strategyId)).toEqual(["multi-factor-momentum", "momentum-swing", "ema-pullback"]);
     expect(report.strategies[1].checks.length).toBeGreaterThanOrEqual(3);
     expect(report.strategies[2].checks.length).toBeGreaterThan(5);
     expect(report.momentum).not.toBeNull();
     // search by symbol, and a backtest of chosen stocks only
     expect((await engine.searchSymbols("aaa"))[0].symbol).toBe("AAA");
-    const bt = engine.startBacktest({ strategies: ["trend-reversal"], symbols: ["AAA", "BBB"], years: 1, params: { "trend-reversal": { minTradedValueCr: 0 } } });
+    const bt = engine.startBacktest({ strategies: ["momentum-swing"], symbols: ["AAA", "BBB"], years: 1, params: { "momentum-swing": { minTradedValueCr: 0 } } });
     while (bt.status === "running") await new Promise((r) => setTimeout(r, 20));
     expect(bt.error).toBeNull();
     expect(bt.result!.symbols).toEqual(["AAA", "BBB"]);
@@ -211,7 +211,7 @@ describe("API", () => {
 
   it("lists exactly the three strategies, each enabled with its capital share", async () => {
     const res = await request(app).get("/api/v1/engine/strategies");
-    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["multi-factor-momentum", "trend-reversal", "ema-pullback"]);
+    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["multi-factor-momentum", "momentum-swing", "ema-pullback"]);
     expect(res.body.items.map((s: { capitalPct: number }) => s.capitalPct)).toEqual([50, 25, 25]);
     expect(res.body.items.every((s: { enabled: boolean }) => s.enabled)).toBe(true);
   });
@@ -225,7 +225,7 @@ describe("API", () => {
   });
 
   it("validates and applies settings, exports them and imports them back", async () => {
-    const bad = await request(app).put("/api/v1/engine/settings").set(H).send({ strategyControl: { "trend-reversal": { capitalPct: 60 } } });
+    const bad = await request(app).put("/api/v1/engine/settings").set(H).send({ strategyControl: { "momentum-swing": { capitalPct: 60 } } });
     expect(bad.status).toBe(400);
     expect(bad.body.error.message).toMatch(/100%/);
     expect((await request(app).put("/api/v1/engine/settings").set(H).send({ risk: { riskPerTradePct: 50 } })).status).toBe(400);
@@ -254,8 +254,10 @@ describe("API", () => {
     expect((await request(app).post("/api/v1/engine/settings/import").set(H).send(cross)).status).toBe(200);
     const now = (await request(app).get("/api/v1/engine/settings")).body.settings.strategyControl;
     expect(now["multi-factor-momentum"].capitalPct).toBe(60);
-    expect(now["trend-reversal"]).toEqual({ enabled: true, capitalPct: 20 }); // strategy 2's share, switched on
-    expect(withoutRetiredStrategies({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 90 }, "ema-crossover": { enabled: true, capitalPct: 25 } } })).toEqual({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 90 }, "trend-reversal": { enabled: true, capitalPct: 10 } } });
+    expect(now["momentum-swing"]).toEqual({ enabled: true, capitalPct: 20 }); // strategy 2's share, switched on
+    expect(withoutRetiredStrategies({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "trend-reversal": { enabled: false, capitalPct: 30 }, "ema-pullback": { enabled: true, capitalPct: 20 } } }))
+      .toEqual({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "momentum-swing": { enabled: true, capitalPct: 30 }, "ema-pullback": { enabled: true, capitalPct: 20 } } });
+    expect(withoutRetiredStrategies({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 90 }, "ema-crossover": { enabled: true, capitalPct: 25 } } })).toEqual({ strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 90 }, "momentum-swing": { enabled: true, capitalPct: 10 } } });
     await request(app).delete("/api/v1/engine/settings").set(H);
   });
 
@@ -265,7 +267,7 @@ describe("API", () => {
     expect(scan.body.error.message).toMatch(/lists|Kite/);
     expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["ema-pullback"] })).body.error.code).toBe("NO_HISTORY");
     expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["confluence"] })).status).toBe(404); // no such strategy
-    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["trend-reversal"], symbols: ["TCS"] })).status).toBe(409); // needs Kite for the prices
+    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["momentum-swing"], symbols: ["TCS"] })).status).toBe(409); // needs Kite for the prices
     expect((await request(app).get("/api/v1/engine/symbols?q=aaa")).body.items).toEqual([]);
     expect((await request(app).get("/api/v1/engine/signals.csv")).status).toBe(409);
     expect((await request(app).get("/api/v1/engine/chart/RELIANCE")).status).toBe(409);

@@ -1,0 +1,163 @@
+/**
+ * Strategy 2: Momentum swing (2 to 10 trading days).
+ *
+ * The same stocks as strategy 1, multi-factor momentum: every stock in the selected lists is checked
+ * against the same filters (close above the 50 and 200-day SMAs, 50 above 200, 200 rising, stronger
+ * than NIFTY 50 over 6 months, positive 6 and 12-month momentum, enough liquidity) and ranked by the
+ * same composite score. Only the top 25 are traded, for days instead of months, on either daily entry:
+ *  - Dip: RSI(2) fell to 20 or lower in the last 3 candles and today the close is above the previous
+ *    candle's high: the short dip has turned back up.
+ *  - Breakout: the close is above the highest high of the previous 10 candles, on volume at least
+ *    1.3× the 20-day average.
+ * One alert per move (no other entry signal in the 3 candles before). The buy is skipped when the next
+ * open gaps more than 1 ATR above the signal close.
+ * Stop 1.5 ATR below entry (a stop more than 6% away rejects the trade). Half is sold at 1.5R (the stop
+ * then moves to breakeven), the rest at 3R or on a trailing stop 2 ATR below the highest close. The
+ * trade is closed after 10 trading days at the latest, and earlier when the stock drops out of the top
+ * 40 or fails a momentum filter (for example a close below the 50-day SMA), like strategy 1.
+ */
+import { atr, avgPrior, rollingMax, rsi } from "../indicators.js";
+import { membersOf, swingStrategy, type Evaluation } from "../strategy.js";
+import type { Bars, Check, Dataset } from "../types.js";
+import { fmt, pct } from "./market.js";
+import { MOMENTUM_DEFAULTS, momentumPrep, momentumTable, type MomentumParams, type MomentumRow, type MomPrep } from "./momentum.js";
+
+export const MOMENTUM_SWING_DEFAULTS = {
+  topRank: 25, // trade only the top 25 of the momentum ranking (the stocks strategy 1 holds)
+  keepRank: 40, // sell when the stock drops out of the top 40
+  entry: "dipOrBreakout", // "dip", "breakout" or "dipOrBreakout"
+  dipRsi: 20, // RSI(2) at or below this ...
+  dipDays: 3, // ... in the last 3 candles, then a close above the previous candle's high
+  breakoutDays: 10, // close above the highest high of the previous 10 candles
+  volMult: 1.3, // breakout volume at least this × the 20-day average; 0 = off
+  cooldown: 3, // one alert per move: no other entry signal in this many candles before
+  minTradedValueCr: 5,
+  maxGapAtr: 1, // skip the buy when the next open is more than this many ATR above the close; 0 = off
+  stopAtr: 1.5,
+  maxStopPct: 6,
+  target1R: 1.5,
+  partialFraction: 0.5,
+  target2R: 3, // 0 = no fixed second target: the rest rides the trailing stop
+  trailAtr: 2, // after target 1: stop at the highest close since entry minus this many ATR; 0 = off
+  maxHoldDays: 10, // sell what is left after this many trading days
+};
+type SP = typeof MOMENTUM_SWING_DEFAULTS;
+
+interface SS { rsi2: Float64Array; atr: Float64Array; hiPrev: Float64Array; volAvg: Float64Array }
+interface Day { rows: Map<string, MomentumRow>; total: number }
+interface SM { mom: MomPrep; mp: MomentumParams; days: Map<number, Day> }
+
+/** The momentum ranking of day d (the last few days are kept). */
+function rankingAt(m: SM, data: Dataset, d: number): Day {
+  let x = m.days.get(d);
+  if (!x) {
+    const t = momentumTable(data, d, m.mp, m.mom);
+    m.mom.tables.delete(d); // keep memory small: a 10-year backtest ranks every day
+    x = { rows: new Map(t.rows.map((r) => [r.symbol, r])), total: t.ranked.length };
+    m.days.set(d, x);
+    if (m.days.size > 8) m.days.delete(m.days.keys().next().value!);
+  }
+  return x;
+}
+
+/** Which entry fired on candle i, if any (price and volume only). */
+function trigger(s: SS, p: SP, b: Bars, i: number): { dip: boolean; breakout: boolean; dipRsi: number } {
+  if (i < Math.max(p.dipDays, 2)) return { dip: false, breakout: false, dipRsi: NaN };
+  let low = Infinity;
+  for (let k = 0; k < p.dipDays; k++) low = Math.min(low, s.rsi2[i - k]);
+  const dip = p.entry !== "breakout" && low <= p.dipRsi && b.c[i] > b.h[i - 1];
+  const breakout = p.entry !== "dip" && b.c[i] > s.hiPrev[i] && (p.volMult <= 0 || b.v[i] >= p.volMult * s.volAvg[i]);
+  return { dip, breakout, dipRsi: low };
+}
+const fired = (t: { dip: boolean; breakout: boolean }) => t.dip || t.breakout;
+
+export const momentumSwing = swingStrategy<SP, SS>({
+  id: "momentum-swing",
+  name: "Momentum swing",
+  summary: "For 2 to 10 trading days, in the same stocks as strategy 1: the top 25 of the momentum ranking (above the 50 and 200-day SMAs, stronger than NIFTY 50, positive 6 and 12-month momentum). Buy when a short dip turns up (RSI(2) at 20 or lower in the last 3 candles, then a close above the previous high) or on a close above the 10-day high with 1.3× volume. One alert per move. Stop 1.5 ATR (max 6%); half at 1.5R, the rest at 3R or a 2 ATR trailing stop; sold after 10 days at the latest, or when the stock leaves the top 40 or fails a momentum filter.",
+  defaults: MOMENTUM_SWING_DEFAULTS,
+  choices: { entry: ["dipOrBreakout", "dip", "breakout"] },
+  scenarios: [
+    { name: "Dips only", params: { entry: "dip" } },
+    { name: "Breakouts only", params: { entry: "breakout" } },
+    { name: "Top 10 only", params: { topRank: 10, keepRank: 20 } },
+    { name: "Top 50", params: { topRank: 50, keepRank: 75 } },
+    { name: "Deeper dips (RSI(2) 10)", params: { dipRsi: 10 } },
+    { name: "Hold up to 5 days", params: { maxHoldDays: 5 } },
+    { name: "Hold up to 15 days", params: { maxHoldDays: 15 } },
+    { name: "Targets 1R and 2R", params: { target1R: 1, target2R: 2 } },
+    { name: "Trail only, no 3R target", params: { target2R: 0 } },
+    { name: "Stop 2 ATR", params: { stopAtr: 2, maxStopPct: 8 } },
+    { name: "Breakout volume 2×", params: { volMult: 2 } },
+  ],
+  requires: {},
+  universes: () => ["selected"],
+  usesRegimeFilter: () => true,
+}, {
+  prepareSymbol(b: Bars, p: SP): SS {
+    return { rsi2: rsi(b.c, 2), atr: atr(b.h, b.l, b.c, 14), hiPrev: rollingMax(b.h, Math.max(1, p.breakoutDays), false), volAvg: avgPrior(b.v, 20) };
+  },
+  prepareMarket(data: Dataset, p: SP): SM {
+    const mp: MomentumParams = { ...MOMENTUM_DEFAULTS, minTradedValueCr: p.minTradedValueCr };
+    return { mom: momentumPrep(data, mp), mp, days: new Map() };
+  },
+  candidates: (ctx) => membersOf(ctx, ["selected"]),
+  evaluate(s, { b, i, ctx, symbol }, market): Evaluation {
+    const p = ctx.params;
+    const day = rankingAt(market as SM, ctx.data, ctx.d);
+    const row = day.rows.get(symbol);
+    if (!row) return { checks: [{ label: "In the selected stock lists today", pass: false, kind: "setup" }], entry: null, watch: null };
+    const checks: Check[] = [...row.checks];
+    if (!row.eligible) return { checks, entry: null, watch: null };
+    checks.push({ label: `Momentum rank ${row.rank} of ${day.total} (top ${p.topRank} traded)`, pass: row.rank! <= p.topRank, kind: "setup" });
+    const t = trigger(s, p, b, i);
+    const c = b.c[i], a = s.atr[i];
+    const dipText = `dip turned up: RSI(2) ${fmt(t.dipRsi, 0)} in the last ${p.dipDays} candles, close ${fmt(c)} above the previous high ${fmt(b.h[i - 1])}`;
+    const brkText = `close ${fmt(c)} above the ${p.breakoutDays}-day high ${fmt(s.hiPrev[i])} on ${fmt(b.v[i] / s.volAvg[i], 1)}× volume`;
+    const want = p.entry === "dip" ? `a dip that turns up (RSI(2) ${p.dipRsi} or lower, then a close above the previous high)` : p.entry === "breakout" ? `a close above the ${p.breakoutDays}-day high on ${p.volMult}× volume` : `a dip that turns up (RSI(2) ${p.dipRsi} or lower, then a close above the previous high) or a close above the ${p.breakoutDays}-day high on ${p.volMult}× volume`;
+    const what = t.dip && t.breakout ? `${dipText}; ${brkText}` : t.dip ? dipText : t.breakout ? brkText : "";
+    checks.push({ label: fired(t) ? what.charAt(0).toUpperCase() + what.slice(1) : `Waiting for ${want}`, pass: fired(t), kind: "trigger" });
+    let before = 0;
+    for (let k = 1; k <= p.cooldown && i - k >= 0; k++) if (fired(trigger(s, p, b, i - k))) { before = k; break; }
+    if (p.cooldown > 0) checks.push({ label: before ? `Already signalled ${before} candle${before === 1 ? "" : "s"} ago (one alert per move)` : `First signal of this move (none in the ${p.cooldown} candles before)`, pass: !before, kind: "trigger" });
+    const stopPct = ((p.stopAtr * a) / c) * 100;
+    checks.push({ label: `Stop ${p.stopAtr} ATR = ${fmt(stopPct, 1)}% below the close (limit ${p.maxStopPct}%)`, pass: stopPct > 0 && stopPct <= p.maxStopPct, kind: "risk" });
+    const score = row.score ?? 0;
+    const failed = checks.filter((k) => !k.pass);
+    if (!failed.length) {
+      const tag = t.dip && t.breakout ? "Dip and breakout" : t.dip ? "Dip" : "Breakout";
+      return {
+        checks, watch: null, score,
+        entry: {
+          reason: `momentum rank ${row.rank} of ${day.total} (6m ${pct(row.m6x)}, vs NIFTY ${pct(row.rsNifty)}): ${what}`,
+          stop: { atr: a, atrMult: p.stopAtr },
+          target: { r: p.target1R, fraction: p.partialFraction, breakeven: true, ...(p.target2R > 0 ? { secondR: p.target2R } : {}) },
+          maxHoldDays: p.maxHoldDays > 0 ? p.maxHoldDays : undefined,
+          maxEntryPrice: p.maxGapAtr > 0 ? c + p.maxGapAtr * a : undefined,
+          tag, rank: score, checks,
+        },
+      };
+    }
+    if (failed.every((k) => k.kind === "risk")) return { checks, entry: null, score, watch: `signal rejected: ${failed[0].label.toLowerCase()}` };
+    // top-ranked and dipping now: buy if it turns up
+    if (row.rank! <= p.topRank && !fired(t) && !before && p.entry !== "breakout" && s.rsi2[i] <= p.dipRsi) {
+      return { checks, entry: null, score, watch: `momentum rank ${row.rank}, dipping (RSI(2) ${fmt(s.rsi2[i], 0)}): buy on a close above today's high ${fmt(b.h[i])}` };
+    }
+    return { checks, entry: null, watch: null, score };
+  },
+  exit(_s, { ctx, symbol }, _pos, market) {
+    const p = ctx.params;
+    const row = rankingAt(market as SM, ctx.data, ctx.d).rows.get(symbol);
+    if (!row) return null;
+    if (!row.eligible) return { reason: `no longer eligible: ${row.checks.find((c) => !c.pass)?.label.toLowerCase() ?? "momentum filters"}` };
+    if (row.rank! > p.keepRank) return { reason: `momentum rank ${row.rank} is outside the top ${p.keepRank}` };
+    return null;
+  },
+  trail(s, { b, i, ctx }, pos) {
+    const p = ctx.params;
+    if (p.trailAtr <= 0 || !pos.target?.done) return null; // trail the rest only after target 1
+    let hc = -Infinity;
+    for (let j = i; j >= 0 && b.day[j] >= pos.entryDay; j--) hc = Math.max(hc, b.c[j]);
+    return hc - p.trailAtr * s.atr[i];
+  },
+});

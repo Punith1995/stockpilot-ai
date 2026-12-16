@@ -58,7 +58,7 @@ const DATA = market();
 /** The synthetic market trades little, so the liquidity floor is switched off; other settings stay at their defaults. */
 const TEST_PARAMS: Record<string, Record<string, unknown>> = {
   "multi-factor-momentum": { minTradedValueCr: 0, portfolioSize: 5, retainRank: 8 },
-  "trend-reversal": { minTradedValueCr: 0 },
+  "momentum-swing": { minTradedValueCr: 0 },
   "ema-pullback": { minTradedValueCr: 0 },
 };
 

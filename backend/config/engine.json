@@ -39,7 +39,7 @@
       "enabled": true,
       "capitalPct": 50
     },
-    "trend-reversal": {
+    "momentum-swing": {
       "enabled": true,
       "capitalPct": 25
     },

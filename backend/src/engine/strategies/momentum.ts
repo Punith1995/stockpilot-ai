@@ -40,10 +40,11 @@ export const MOMENTUM_DEFAULTS = {
   exitOnNegativeMomentum: true,
   trailingStopPct: 20, // close this far below the highest close since entry; 0 = off
 };
-type MP = typeof MOMENTUM_DEFAULTS;
+export type MomentumParams = typeof MOMENTUM_DEFAULTS;
+type MP = MomentumParams;
 
 interface SymPrep { sma50: Float64Array; sma200: Float64Array; vol: Float64Array; tv: Float64Array; v20: Float64Array; v50: Float64Array }
-interface MomPrep { per: Map<string, SymPrep>; tables: Map<number, MomentumTable> }
+export interface MomPrep { per: Map<string, SymPrep>; tables: Map<number, MomentumTable> }
 
 export interface MomentumRow {
   symbol: string; close: number;
@@ -58,6 +59,13 @@ const need = (p: MP) => p.skipDays + p.longDays;
 
 function prepSymbol(b: Bars, p: MP): SymPrep {
   return { sma50: sma(b.c, 50), sma200: sma(b.c, 200), vol: rollingVol(b.c, p.volDays), tv: tradedValueCr(b, 20), v20: sma(b.v, 20), v50: sma(b.v, 50) };
+}
+
+/** The per-stock numbers momentumTable needs, for every stock in the dataset. */
+export function momentumPrep(data: Dataset, p: MP): MomPrep {
+  const per = new Map<string, SymPrep>();
+  for (const [sym, b] of data.bars) per.set(sym, prepSymbol(b, p));
+  return { per, tables: new Map() };
 }
 
 const fundamentalsUsable = (data: Dataset, p: MP) => p.useFundamentals && !!data.fundamentals?.pointInTime;
@@ -174,11 +182,7 @@ export const multiFactorMomentum: StrategyDef<MP> = {
   requires: {},
   universes: () => ["selected"],
   usesRegimeFilter: () => true,
-  prepare(data, p): MomPrep {
-    const per = new Map<string, SymPrep>();
-    for (const [sym, b] of data.bars) per.set(sym, prepSymbol(b, p));
-    return { per, tables: new Map() };
-  },
+  prepare: (data, p): MomPrep => momentumPrep(data, p),
   isRebalanceDay: (ctx) => firstTradingDayOfMonth(ctx.data, ctx.d),
   generateSignals(ctx: StrategyCtx<MP>): Signal[] {
     const p = ctx.params;
