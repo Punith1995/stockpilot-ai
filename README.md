@@ -13,6 +13,10 @@ signals here and trade in your broker app. No options, futures or intraday tradi
    lists fresh BUY, EXIT and WATCH signals from the last 2 completed daily candles, each with entry, stop,
    targets, suggested quantity, capital, maximum loss, reward to risk, score, and the conditions that
    passed or failed.
+   The scan works through the last year of candles a day at a time and pauses between days, so the free
+   Render server keeps answering its health check (Render restarts a server that stops answering for 60
+   seconds). If the server restarts or sleeps anyway, the Dashboard shows this browser's copy of the last
+   scan, marked as such, and says when a scan was lost; backtests pause the same way.
 3. Once, and again every few months: load 11 years of history on the Backtest page, then **Compare all
    three** to see how each held up out of sample.
 

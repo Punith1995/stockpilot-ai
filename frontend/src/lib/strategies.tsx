@@ -10,9 +10,30 @@ export const HOLDING: Record<string, string> = { "multi-factor-momentum": "1 to 
 
 export const useStrategies = () => useQuery({ queryKey: ["strategies"], queryFn: () => api<{ items: Strategy[]; note: string }>("/engine/strategies") });
 
+const SCAN_CACHE = "stockpilot.scan.v1";
+
+/** This browser's copy of a scan: fresh alerts, open trades and the stock rows; older history is left out to keep it small. */
+function saveScan(r: NonNullable<ScanResponse["result"]>) {
+  const slim = { ...r, signals: r.signals.filter((s) => s.fresh || s.barsAgo <= 20) };
+  try { window.localStorage.setItem(SCAN_CACHE, JSON.stringify({ savedAt: new Date().toISOString(), result: slim })); }
+  catch { try { window.localStorage.setItem(SCAN_CACHE, JSON.stringify({ savedAt: new Date().toISOString(), result: { ...slim, stocks: [], ranking: slim.ranking.slice(0, 25) } })); } catch { /* full: no copy */ } }
+}
+
+/**
+ * The last scan: from the server, or, when the server has restarted since (the free Render plan restarts
+ * it and puts it to sleep, and it keeps everything in memory), this browser's copy, marked with savedFrom.
+ */
 export const useScan = () => useQuery({
   queryKey: ["scan"],
-  queryFn: () => api<ScanResponse>("/engine/scan"),
+  queryFn: async (): Promise<ScanResponse> => {
+    const r = await api<ScanResponse>("/engine/scan");
+    if (r.result) { saveScan(r.result); return r; }
+    try {
+      const t = window.localStorage.getItem(SCAN_CACHE);
+      if (t) { const c = JSON.parse(t) as { savedAt: string; result: NonNullable<ScanResponse["result"]> }; return { ...r, result: c.result, savedFrom: c.savedAt }; }
+    } catch { /* ignore */ }
+    return r;
+  },
   refetchInterval: (q) => (q.state.data?.job?.status === "running" ? 2500 : false),
 });
 

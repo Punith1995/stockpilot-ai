@@ -13,7 +13,7 @@ import {
 import { HistoryStore, type HistorySource } from "./data/history.js";
 import { buildDataset } from "./data/dataset.js";
 import { barsFromCandles, barsToCandles, dayToIso, istDay } from "./data/bars.js";
-import { benchmarkFor, inOutSample, rangeFor, readiness, runRange, sensitivity, walkForward, type Benchmark, type RunResult, type ScenarioRow, type SplitResult, type WalkForward } from "./backtest/run.js";
+import { benchmarkFor, inOutSample, rangeFor, readiness, runRangeAsync, sensitivity, walkForward, type Benchmark, type RunResult, type ScenarioRow, type SplitResult, type WalkForward } from "./backtest/run.js";
 import { configParams, mergeParams, STRATEGIES, strategyById } from "./strategies/index.js";
 import { rankStrategies, type CompareRow, type RankRow } from "./leaderboard.js";
 import { explainStock, runScan, type ScanInput, type ScanResult } from "./scan.js";
@@ -296,7 +296,7 @@ export class Engine {
         await tick();
         const data = this.dataset(groups);
         const rows = this.lists.symbolsFor(groups).map((x) => x.symbol);
-        const res = runScan(this.current, data, this.scanInputs(), rows);
+        const res = await runScan(this.current, data, this.scanInputs(), rows, (text) => { job.progress = text; });
         this.scan = { ...res, finishedAt: new Date().toISOString(), groups };
         this.scanData = data;
         job.status = "done";
@@ -387,11 +387,14 @@ export class Engine {
       if (toD - fromD < 60) throw new Error("The period is too short after the warm-up: load more history (about 280 trading days are needed before the first trade).");
       job.progress = "running the backtest";
       const cache = new Map<string, unknown>();
-      const run = runRange(cfg, d, instances, fromD, toD, capital, { journalLimit: 300 });
+      // indicators worked out once and shared by the full run and the in-sample / out-of-sample runs
+      const preps = new Map<string, unknown>(instances.map((i) => [i.def.id, i.def.prepare(d, i.params)]));
+      await tick();
+      const run = await runRangeAsync(cfg, d, instances, fromD, toD, capital, { journalLimit: 300, preps });
       const single = instances.length === 1 ? instances[0] : null;
       await tick();
       let split: SplitResult | null = null, wf: WalkForward | null = null, sens: ScenarioRow[] | null = null;
-      if (req.analyses?.split !== false) { job.progress = "in-sample and out-of-sample"; split = await inOutSample(cfg, d, instances, fromD, toD, capital, cfg.backtest.oosFraction); }
+      if (req.analyses?.split !== false) { job.progress = "in-sample and out-of-sample"; split = await inOutSample(cfg, d, instances, fromD, toD, capital, cfg.backtest.oosFraction, preps); }
       const merge = (x: Record<string, unknown>) => this.params(single!.def.id, { ...(req.params?.[single!.def.id] ?? {}), ...x });
       if (single && req.analyses?.sensitivity) { job.progress = "comparing settings"; sens = await sensitivity(cfg, d, single.def, merge, fromD, toD, capital, cache, cfg.backtest.oosFraction); }
       if (single && req.analyses?.walkForward) {
@@ -468,9 +471,11 @@ export class Engine {
         const params = this.params(def.id);
         const r = readiness(def, params, data);
         if (r.blocked) { rows.push({ id: def.id, name: def.name, kind: def.kind, blocked: r.blocked, warnings: r.warnings, metrics: null, outOfSample: null }); continue; }
-        const run = runRange(cfg, data, [{ def, params }], fromD, toD, cfg.capital, { journalLimit: 0 });
+        const preps = new Map<string, unknown>([[def.id, def.prepare(data, params)]]);
         await tick();
-        const split = await inOutSample(cfg, data, [{ def, params }], fromD, toD, cfg.capital, cfg.backtest.oosFraction);
+        const run = await runRangeAsync(cfg, data, [{ def, params }], fromD, toD, cfg.capital, { journalLimit: 0, preps });
+        await tick();
+        const split = await inOutSample(cfg, data, [{ def, params }], fromD, toD, cfg.capital, cfg.backtest.oosFraction, preps);
         rows.push({ id: def.id, name: def.name, kind: def.kind, blocked: null, warnings: r.warnings, metrics: run.metrics, outOfSample: split.outOfSample });
         await tick();
       }

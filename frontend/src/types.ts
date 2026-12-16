@@ -131,7 +131,11 @@ export interface ScanResult {
   ranking: MomentumRow[]; rankingTotal: number; stocks: StockRow[];
   skipped: { strategyId: string; strategyName: string; why: string }[]; warnings: string[];
 }
-export interface ScanResponse { job: ScanJob | null; result: ScanResult | null; note: string }
+export interface ScanResponse {
+  job: ScanJob | null; result: ScanResult | null; note: string;
+  /** Set when the server had no scan (it restarted) and this is the browser's saved copy, from this time. */
+  savedFrom?: string;
+}
 
 // ------------------------------------------------------------------ charts and stock reports
 

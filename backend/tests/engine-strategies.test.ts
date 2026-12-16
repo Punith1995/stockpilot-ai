@@ -332,10 +332,10 @@ describe("execution rules", () => {
 });
 
 describe("daily scan", () => {
-  it("gives a fresh BUY with levels, a risk-based quantity and the conditions behind it", () => {
+  it("gives a fresh BUY with levels, a risk-based quantity and the conditions behind it", async () => {
     const data = dipMarket();
     const cfg = testConfig({ scan: { lookback: 2, holdWindowDays: 60 } });
-    const res = runScan(cfg, data, [{ def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 1 }], ["Z"]);
+    const res = await runScan(cfg, data, [{ def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 1 }], ["Z"]);
     const buy = res.signals.find((s) => s.symbol === "Z" && s.type === "BUY")!;
     expect(buy.fresh).toBe(true);
     expect(buy.barsAgo).toBe(0);
@@ -350,24 +350,41 @@ describe("daily scan", () => {
     expect(res.exposure.maxOpenPositions).toBe(10);
   });
 
-  it("keeps yesterday's alert fresh, but not older ones (2 to 10-day trades need fresh signals)", () => {
+  it("keeps yesterday's alert fresh, but not older ones (2 to 10-day trades need fresh signals)", async () => {
     const run = (data: Dataset) => runScan(testConfig({ scan: { lookback: 2, holdWindowDays: 60 } }), data, [{ def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 1 }], ["Z"]);
-    const y = run(dipMarket([1.001])).signals.find((s) => s.symbol === "Z" && s.type === "BUY")!;
+    const y = (await run(dipMarket([1.001]))).signals.find((s) => s.symbol === "Z" && s.type === "BUY")!;
     expect(y.barsAgo).toBe(1);
     expect(y.fresh).toBe(true);
     expect(y.levels!.entryKind).toBe("filled"); // bought at the open after the signal
-    const old = run(dipMarket([1.001, 1.001])).signals.find((s) => s.symbol === "Z" && s.type === "BUY");
+    const old = (await run(dipMarket([1.001, 1.001]))).signals.find((s) => s.symbol === "Z" && s.type === "BUY");
     expect(old?.fresh ?? false).toBe(false);
   });
 
-  it("keeps a BUY alert when the portfolio limit is full, with a note, so no signal is hidden", () => {
+  it("keeps the server responsive while it works: other work runs during the scan, and progress is reported", async () => {
+    let seed = 3; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const list = Array.from({ length: 150 }, (_, k) => { const c = [100]; for (let i = 1; i < 420; i++) c.push(c[i - 1] * (1 + (rnd() - 0.49) * 0.04)); return barsFromCloses(`S${k}`, c, c.map(() => 1000 + rnd() * 2000), 1); });
+    const data = dataset(list, { index: flatIndex(420) });
+    const inputs = STRATEGIES.map((x) => ({ def: x, params: mergeParams(x, LIQ), capitalShare: 1 / 3 }));
+    let beats = 0;
+    const timer = setInterval(() => { beats++; }, 5);
+    const progress: string[] = [];
+    const t0 = Date.now();
+    const res = await runScan(testConfig(), data, inputs, list.map((b) => b.symbol), (x) => progress.push(x));
+    clearInterval(timer);
+    expect(res.stocks.length).toBe(150);
+    if (Date.now() - t0 > 100) expect(beats).toBeGreaterThan(0); // a timer got its turn during the scan
+    expect(progress.some((x) => /^checking the strategies: day \d+ \/ \d+$/.test(x))).toBe(true);
+    expect(progress[progress.length - 1]).toBe("preparing the alerts");
+  });
+
+  it("keeps a BUY alert when the portfolio limit is full, with a note, so no signal is hidden", async () => {
     const z = dipMarket().bars.get("Z")!;
     const data = dataset([z, barsFromCloses("Y", Array.from({ length: z.length }, () => 100), undefined, 0.5)], { index: flatIndex(z.length) });
     const last = data.days.length - 1;
     const filler = { id: "filler", name: "f", summary: "", kind: "swing" as const, rebalance: "daily" as const, defaults: {}, scenarios: [], requires: {}, universes: () => ["selected" as const], usesRegimeFilter: () => false, prepare: () => null, isRebalanceDay: () => true,
       generateSignals: (ctx: StrategyCtx) => (ctx.d === last - 30 ? [{ symbol: "Y", action: "BUY" as const, reason: "r", stop: { level: 1 } }] : []) };
     const cfg = testConfig({ risk: { maxOpenPositions: 1 }, scan: { holdWindowDays: 60 } });
-    const res = runScan(cfg, data, [{ def: filler, params: {}, capitalShare: 0.5 }, { def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 0.5 }], ["Z"]);
+    const res = await runScan(cfg, data, [{ def: filler, params: {}, capitalShare: 0.5 }, { def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 0.5 }], ["Z"]);
     const x = res.signals.find((s) => s.symbol === "Z" && s.strategyId === "momentum-swing")!;
     expect(x.type).toBe("BUY");
     expect(x.sizing!.qty).toBeGreaterThan(0);

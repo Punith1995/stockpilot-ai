@@ -124,13 +124,13 @@ describe("daily scan", () => {
     expect(traded.map((x) => x.trades)).toEqual([...traded.map((x) => x.trades)].sort((x, y) => y - x));
   });
 
-  it("every scanned BUY and EXIT is a marker of the same strategy on the same day (alerts and charts agree)", () => {
+  it("every scanned BUY and EXIT is a marker of the same strategy on the same day (alerts and charts agree)", async () => {
     const n = 500;
     const closes = Array.from({ length: n }, (_, i) => 100 + i * 0.3 + 6 * Math.sin(i / 9));
     const vols = closes.map((_, i) => (i % 9 === 0 ? 3000 : 1000));
     const data = dataset([barsFromCloses("AAA", closes, vols)]);
     const strategies = STRATEGIES.map((def) => ({ def, params: mergeParams(def, { minTradedValueCr: 0 }), capitalShare: 1 / 3 }));
-    const res = runScan(testConfig({ scan: { lookback: 10, holdWindowDays: 200 } }), data, strategies, ["AAA"]);
+    const res = await runScan(testConfig({ scan: { lookback: 10, holdWindowDays: 200 } }), data, strategies, ["AAA"]);
     const marks = res.markers.get("AAA") ?? [];
     for (const sig of res.signals.filter((x) => x.type !== "WATCH" || x.barsAgo > 0)) {
       const action = sig.type === "EXIT" ? "SELL" : "BUY";

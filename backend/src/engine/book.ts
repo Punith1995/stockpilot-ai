@@ -58,6 +58,23 @@ export function newBookState(id: string, capital: number): BookState {
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * Keeps the server answering during a long replay. Node runs one thing at a time: a scan or backtest that
+ * never pauses leaves health checks and other requests waiting, and Render restarts a server whose health
+ * check has failed for 60 seconds (losing the result). maybe() pauses for other work every ~40 ms of real
+ * time, which is cheap on a fast machine and keeps a slow free-plan server responsive.
+ */
+export class Breather {
+  private last = Date.now();
+  constructor(private sliceMs = 40) {}
+  async maybe(): Promise<void> {
+    if (Date.now() - this.last < this.sliceMs) return;
+    await new Promise<void>((r) => setImmediate(r));
+    this.last = Date.now();
+  }
+}
+
 const EST_COST_PCT = 0.2; // cash kept aside per buy for charges when sizing
 
 export class Book {
@@ -86,6 +103,14 @@ export class Book {
   /** Runs every calendar day in [fromD, toD]. */
   run(fromD: number, toD: number): void {
     for (let d = Math.max(fromD, 1); d <= toD; d++) this.step(d);
+  }
+
+  /** The same as run(), pausing now and then so the server can answer other requests. */
+  async runAsync(fromD: number, toD: number, breather = new Breather()): Promise<void> {
+    for (let d = Math.max(fromD, 1); d <= toD; d++) {
+      this.step(d);
+      await breather.maybe();
+    }
   }
 
   step(d: number): void {

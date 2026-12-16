@@ -12,7 +12,7 @@
  * Each signal carries its levels, a suggested quantity, the conditions that passed and failed.
  * Informational only: nothing here places an order.
  */
-import { Book, newBookState, type SignalRecord, type StrategyInstance } from "./book.js";
+import { Book, Breather, newBookState, type SignalRecord, type StrategyInstance } from "./book.js";
 import type { EngineConfig } from "./config.js";
 import { readiness } from "./backtest/run.js";
 import { ema, sma } from "./indicators.js";
@@ -110,7 +110,13 @@ function alertConfig(cfg: EngineConfig): EngineConfig {
   return { ...cfg, capital: 1e12, risk: { ...cfg.risk, maxOpenPositions: 100_000, maxPositionPct: 100, maxSectorPct: 100 } };
 }
 
-export function runScan(cfg: EngineConfig, data: Dataset, strategies: ScanInput[], symbolsForRows: string[]): ScanResult {
+/**
+ * The daily scan. It replays the last `holdWindowDays` candles day by day, pausing now and then (see
+ * Breather) so the server keeps answering health checks and progress requests while it works; `progress`
+ * gets "checking the strategies: day N / M" as it goes.
+ */
+export async function runScan(cfg: EngineConfig, data: Dataset, strategies: ScanInput[], symbolsForRows: string[], progress?: (text: string) => void): Promise<ScanResult> {
+  const breather = new Breather();
   const lastD = data.days.length - 1;
   const lastDay = data.days[lastD];
   const lookback = cfg.scan.lookback;
@@ -135,15 +141,24 @@ export function runScan(cfg: EngineConfig, data: Dataset, strategies: ScanInput[
   const alertBooks = new Map<string, Book>();
   for (const inst of runnable) {
     const b = new Book(aCfg, data, [{ def: inst.def, params: inst.params, capitalShare: 1 }], newBookState(`alerts-${inst.def.id}`, aCfg.capital), { journalLimit: 20_000, recordSignals: true, holidays: cfg.data.holidays });
-    b.run(fromD, lastD);
     alertBooks.set(inst.def.id, b);
+    await breather.maybe();
   }
   const preps = new Map<string, unknown>();
   for (const [id, b] of alertBooks) preps.set(id, b.preps.get(id));
 
   // 2. the portfolio within your limits: all strategies together, capital split, position places split, sector cap
   const book = new Book(cfg, data, runnable, newBookState("scan", cfg.capital), { journalLimit: 5_000, recordSignals: false, holidays: cfg.data.holidays, preps });
-  book.run(fromD, lastD);
+
+  // replay both side by side, a day at a time: the books share each day's work (e.g. the momentum ranking)
+  const total = lastD - fromD + 1;
+  for (let d = fromD; d <= lastD; d++) {
+    for (const b of alertBooks.values()) b.run(d, d);
+    book.run(d, d);
+    if ((d - fromD) % 10 === 0 || d === lastD) progress?.(`checking the strategies: day ${d - fromD + 1} / ${total}`);
+    await breather.maybe();
+  }
+  progress?.("preparing the alerts");
   const pst = book.state;
   const equity = book.equityAt(lastD);
 
@@ -258,6 +273,7 @@ export function runScan(cfg: EngineConfig, data: Dataset, strategies: ScanInput[
     const m = new Map<string, Evaluation | null>();
     const watch: { sym: string; ev: Evaluation }[] = [];
     for (const sym of universe) {
+      await breather.maybe();
       const ev = inst.def.explain?.(ctx, sym) ?? null;
       m.set(sym, ev);
       if (!ev?.watch) continue;
@@ -322,6 +338,7 @@ export function runScan(cfg: EngineConfig, data: Dataset, strategies: ScanInput[
   const mkt = marketCtx(data);
   const stocks: StockRow[] = [];
   for (const sym of symbolsForRows) {
+    await breather.maybe();
     const x = bar(sym, lastD);
     if (!x || x.b.length < 2) continue;
     const { b, i } = x;
