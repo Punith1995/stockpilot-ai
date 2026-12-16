@@ -544,6 +544,59 @@ export class Engine {
     };
   }
 
+  /**
+   * One stock in a finished backtest: its daily candles around the trades (indicators worked out on the whole
+   * history first), and every trade the backtest made in it, grouped by position: one buy, then each sell
+   * (partial exits included), plus a position still open at the end.
+   */
+  backtestChart(jobId: string, symbol: string) {
+    const job = this.job(jobId);
+    if (job.kind !== "backtest" || !job.result) throw new AppError(409, "NOT_READY", "This backtest has no result yet");
+    const result = job.result as BacktestResult;
+    const trades = result.run.trades.filter((t) => t.symbol === symbol);
+    const open = result.run.open.filter((o) => o.symbol === symbol);
+    if (!trades.length && !open.length) throw new AppError(404, "NO_TRADES", `This backtest made no trades in ${symbol}.`);
+    const b = this.history.bars().get(symbol);
+    if (!b || !b.length) throw new AppError(409, "NO_HISTORY", `The prices behind this backtest are no longer loaded (the server restarted). Run the backtest again to see ${symbol} on the chart.`);
+    const indexAt = (day: number) => { let lo = 0, hi = b.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (b.day[m] < day) lo = m + 1; else hi = m; } return lo; };
+    const firstDay = Math.min(...trades.map((t) => t.entryDay), ...open.map((o) => o.entryDay));
+    const lastDay = Math.max(...trades.map((t) => t.exitDay), ...open.map(() => result.run.toDay));
+    const from = Math.max(0, indexAt(firstDay) - 80);
+    const to = Math.min(b.length - 1, indexAt(lastDay) + 30);
+    const slice = <T extends ArrayLike<number>>(a: T) => Array.from(a).slice(from, to + 1).map((v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null));
+    const names = Object.fromEntries(STRATEGIES.map((x) => [x.id, x.name]));
+    const byId = new Map<string, typeof trades>();
+    for (const t of trades) byId.set(t.positionId, [...(byId.get(t.positionId) ?? []), t]);
+    const positions = [...byId.entries()].map(([positionId, list]) => {
+      const t0 = list[0];
+      const net = list.reduce((s, t) => s + t.netPnl, 0);
+      const qty = list.reduce((s, t) => s + t.qty, 0);
+      const last = list[list.length - 1];
+      return {
+        positionId, strategyId: t0.strategyId, strategyName: names[t0.strategyId] ?? t0.strategyId, tag: t0.tag, open: last.remainingQty > 0,
+        entryDate: dayToIso(t0.entryDay), entryPrice: t0.entryPrice, qty, initialStop: t0.initialStop, target1: t0.target1, target2: t0.target2,
+        exits: list.map((t) => ({ date: dayToIso(t.exitDay), price: t.exitPrice, qty: t.qty, reason: t.exitReason, netPnl: Math.round(t.netPnl) })),
+        netPnl: Math.round(net), returnPct: Math.round((net / (t0.entryPrice * qty)) * 10000) / 100, daysHeld: last.daysHeld,
+      };
+    });
+    for (const o of open) {
+      if (positions.some((p) => p.positionId === o.positionId)) continue; // partly sold: already listed, marked open
+      positions.push({
+        positionId: o.positionId, strategyId: o.strategyId, strategyName: names[o.strategyId] ?? o.strategyId, tag: o.tag, open: true,
+        entryDate: dayToIso(o.entryDay), entryPrice: o.entryPrice, qty: o.qty, initialStop: o.initialStop, target1: o.target1, target2: o.target2,
+        exits: [], netPnl: o.unrealized, returnPct: Math.round(((o.lastClose - o.entryPrice) / o.entryPrice) * 10000) / 100, daysHeld: 0,
+      });
+    }
+    positions.sort((x, y) => x.entryDate.localeCompare(y.entryDate));
+    return {
+      symbol, name: this.lists.nameOf(symbol), sector: this.lists.sectorOf(symbol), from: result.run.fromDay != null ? dayToIso(result.run.fromDay) : null, to: dayToIso(result.run.toDay),
+      note: firstDay < b.day[0] ? `Prices before ${dayToIso(b.day[0])} are no longer loaded, so older trades are not on the chart. Run the backtest again to see them.` : null,
+      candles: barsToCandles(b).slice(from, to + 1),
+      ema9: slice(ema(b.c, 9)), ema20: slice(ema(b.c, 20)), ema21: slice(ema(b.c, 21)), ema50: slice(ema(b.c, 50)), sma50: slice(sma(b.c, 50)), sma200: slice(sma(b.c, 200)),
+      positions,
+    };
+  }
+
   /** One stock: trend, relative strength, momentum, each strategy's checks today, its signals and positions. */
   async stock(symbol: string) {
     const b = await this.barsFor(symbol);

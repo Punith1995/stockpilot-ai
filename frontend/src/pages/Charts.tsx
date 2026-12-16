@@ -7,16 +7,12 @@ import { Chip, Empty, PageTitle, Panel, Seg, Select, fmt, tone } from "../compon
 import { ErrorLine } from "../components/AdminNote";
 import { SymbolSearch } from "../components/SymbolSearch";
 import { COLORS, PaneChart, PriceChart, type Line, type Pane, type PriceLevel } from "../components/PriceChart";
+import { OVERLAYS, type Overlay } from "../components/overlays";
+import type { LogicalRange } from "lightweight-charts";
 import type { ChartData } from "../types";
 
-type Overlay = "ema9" | "ema20" | "ema21" | "ema50" | "sma20" | "sma50" | "sma150" | "sma200";
 type PaneKey = "rsi" | "macd" | "adx" | "atr";
 
-const OVERLAYS: Record<Overlay, { label: string; color: string; width: 1 | 2 }> = {
-  ema9: { label: "EMA 9", color: COLORS.gold, width: 1 }, ema20: { label: "EMA 20", color: COLORS.cyan, width: 1 }, ema21: { label: "EMA 21", color: COLORS.blue, width: 1 },
-  ema50: { label: "EMA 50", color: COLORS.violet, width: 1 }, sma20: { label: "SMA 20", color: COLORS.pale, width: 1 }, sma50: { label: "SMA 50", color: COLORS.blue, width: 2 },
-  sma150: { label: "SMA 150", color: COLORS.violet, width: 2 }, sma200: { label: "SMA 200", color: COLORS.grey, width: 2 },
-};
 const PANES: Record<PaneKey, string> = { rsi: "RSI 14", macd: "MACD", adx: "ADX 14", atr: "ATR 14" };
 
 /** The indicators each strategy uses, shown by default when it is selected. */
@@ -36,6 +32,7 @@ export function Charts() {
   const set = (k: string, v: string) => { const p = new URLSearchParams(params); p.set(k, v); setParams(p, { replace: true }); };
   const [overlays, setOverlays] = useState<Overlay[]>(DEFAULTS[strategy]?.overlays ?? DEFAULTS.all.overlays);
   const [panes, setPanes] = useState<PaneKey[]>(DEFAULTS[strategy]?.panes ?? DEFAULTS.all.panes);
+  const [range, setRange] = useState<LogicalRange | null>(null);
   useEffect(() => { const d = DEFAULTS[strategy] ?? DEFAULTS.all; setOverlays(d.overlays); setPanes(d.panes); }, [strategy]);
 
   const q = useQuery({ queryKey: ["chart", symbol, tf], queryFn: () => api<ChartData>(`/engine/chart/${encodeURIComponent(symbol)}?tf=${tf}`), retry: false, staleTime: 5 * 60_000 });
@@ -97,7 +94,7 @@ export function Charts() {
                 </button>
               ))}
             </div>
-            <PriceChart candles={d.candles} lines={lines} markers={markers} levels={levels} height={narrow() ? 320 : 460} />
+            <PriceChart candles={d.candles} lines={lines} markers={markers} levels={levels} height={narrow() ? 320 : 460} onRange={setRange} />
             <p className="mt-2 text-xs text-muted">
               {tf === "1W" ? "Weekly candles: complete weeks only. " : ""}
               {d.markerSource === "scan" ? "Green arrows are buys and red arrows exits, from the same engine as the alerts (last scan)." : "Run a scan to see the strategies' buy and exit points on this chart."}
@@ -109,7 +106,7 @@ export function Charts() {
               ))}
             </div>
             <div className="mt-3 grid gap-4 lg:grid-cols-2">
-              {panes.map((k) => <div key={k}><div className="mb-1 text-xs text-muted">{PANES[k]}{k === "macd" ? " (12, 26, 9)" : ""}</div><PaneChart candles={d.candles} panes={paneData[k].panes} levels={paneData[k].levels} height={narrow() ? 110 : 130} /></div>)}
+              {panes.map((k) => <div key={k}><div className="mb-1 text-xs text-muted">{PANES[k]}{k === "macd" ? " (12, 26, 9)" : ""}</div><PaneChart candles={d.candles} panes={paneData[k].panes} levels={paneData[k].levels} height={narrow() ? 110 : 130} range={range} /></div>)}
             </div>
           </>
         )}

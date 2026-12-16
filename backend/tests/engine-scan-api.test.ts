@@ -1,6 +1,7 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
+import { tradedStocks } from "../src/routes/engine.js";
 import { loadEnv } from "../src/config/env.js";
 import { KiteService } from "../src/broker/kite.js";
 import { Engine, withoutRetiredStrategies } from "../src/engine/service.js";
@@ -98,6 +99,29 @@ describe("daily scan", () => {
     expect(bt.result!.symbols).toEqual(["AAA", "BBB"]);
     expect(new Set(bt.result!.run.trades.map((t) => t.symbol)).size).toBeLessThanOrEqual(2);
     for (const t of bt.result!.run.trades) expect(["AAA", "BBB"]).toContain(t.symbol);
+    // the chart of a traded stock: candles around its trades and every buy and sell, grouped by position
+    const mom = engine.startBacktest({ strategies: ["multi-factor-momentum"], years: 1, params: { "multi-factor-momentum": { minTradedValueCr: 0, portfolioSize: 5, retainRank: 8 } } });
+    while (mom.status === "running") await new Promise((r) => setTimeout(r, 20));
+    expect(mom.error).toBeNull();
+    const run = mom.result!.run;
+    const sym = [...run.trades.map((t) => t.symbol), ...run.open.map((o) => o.symbol)][0];
+    expect(sym).toBeTruthy();
+    const c = engine.backtestChart(mom.id, sym);
+    expect(c.symbol).toBe(sym);
+    expect(c.candles.length).toBeGreaterThan(80);
+    expect(c.ema20.length).toBe(c.candles.length);
+    const sells = run.trades.filter((t) => t.symbol === sym);
+    expect(c.positions.reduce((n, p) => n + p.exits.length, 0)).toBe(sells.length);
+    expect(c.positions.length).toBe(new Set([...sells.map((t) => t.positionId), ...run.open.filter((o) => o.symbol === sym).map((o) => o.positionId)]).size);
+    const firstCandle = new Date(c.candles[0].time + 19_800_000).toISOString().slice(0, 10);
+    for (const p of c.positions) {
+      expect(p.entryDate >= firstCandle).toBe(true);
+      for (const x of p.exits) expect(x.date >= p.entryDate).toBe(true);
+    }
+    expect(() => engine.backtestChart(mom.id, "ZZZ")).toThrow(/no trades/);
+    const traded = tradedStocks(mom.result!);
+    expect(traded.find((x) => x.symbol === sym)!.trades).toBe(c.positions.length);
+    expect(traded.map((x) => x.trades)).toEqual([...traded.map((x) => x.trades)].sort((x, y) => y - x));
   });
 
   it("every scanned BUY and EXIT is a marker of the same strategy on the same day (alerts and charts agree)", () => {
