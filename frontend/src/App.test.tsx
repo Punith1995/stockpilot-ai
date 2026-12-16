@@ -39,11 +39,11 @@ const SCAN: ScanResponse = {
   result: {
     finishedAt: "2026-12-11T10:33:00Z", groups: ["large", "mid", "small"], lastDate: "2026-12-11", lookback: 2,
     regime: { close: 24500, changePct: 0.4, sma200: 23700, aboveSma200: true, maPeriod: 200, ma: 23700, aboveMa: true, multiplier: 1, filterEnabled: true },
-    strategies: [{ id: "multi-factor-momentum", name: "Multi-factor momentum", number: 1, capitalShare: 0.5 }, { id: "momentum-swing", name: "Momentum swing", number: 2, capitalShare: 0.25 }, { id: "ema-pullback", name: "EMA trend pullback", number: 3, capitalShare: 0.25 }],
+    strategies: [{ id: "multi-factor-momentum", name: "Multi-factor momentum", number: 1, capitalShare: 0.5 }, { id: "momentum-swing", name: "Momentum swing", number: 2, capitalShare: 0.25 }, { id: "ema-cross", name: "EMA 20/50 crossover", number: 3, capitalShare: 0.25 }],
     signals: [
       sig({}),
-      sig({ strategyId: "ema-pullback", strategyName: "EMA trend pullback", strategyNumber: 3, symbol: "INFY", type: "BUY", tag: "Pullback", reason: "pulled back to the 20 EMA and closed back above it", levels: { entry: 1900, entryKind: "estimate", stop: 1850, target1: 2000, target2: 2050, targetsKind: "strategy", riskPerShare: 50, rewardRisk: 2 }, score: 12 }),
-      sig({ strategyId: "ema-pullback", strategyName: "EMA trend pullback", strategyNumber: 3, symbol: "HDFCBANK", type: "EXIT", reason: "9 EMA fell below the 21 EMA", levels: null, sizing: null, checks: [] }),
+      sig({ strategyId: "ema-cross", strategyName: "EMA 20/50 crossover", strategyNumber: 3, symbol: "INFY", type: "BUY", tag: "Pullback", reason: "pulled back to the 20 EMA and closed back above it", levels: { entry: 1900, entryKind: "estimate", stop: 1850, target1: 2000, target2: 2050, targetsKind: "strategy", riskPerShare: 50, rewardRisk: 2 }, score: 12 }),
+      sig({ strategyId: "ema-cross", strategyName: "EMA 20/50 crossover", strategyNumber: 3, symbol: "HDFCBANK", type: "EXIT", reason: "9 EMA fell below the 21 EMA", levels: null, sizing: null, checks: [] }),
       sig({ strategyId: "momentum-swing", symbol: "LT", type: "WATCH", reason: "momentum rank 9, dipping (RSI(2) 14): buy on a close above today's high 3,610.00", levels: null, sizing: null, failed: [{ label: "No bullish EMA cross in the window", pass: false, kind: "trigger" }] }),
       sig({ symbol: "OLD", fresh: false, barsAgo: 30, date: "2026-10-28" }),
     ],
@@ -53,7 +53,7 @@ const SCAN: ScanResponse = {
     ranking: [{ symbol: "BEL", name: "Bharat Electronics", group: "large", sector: "Capital Goods", close: 320, eligible: true, rank: 1, score: 96, checks: [], m1: 0.03, m6: 0.4, m12: 0.8, m6x: 0.35, m12x: 0.7, rsNifty: 0.3, rsSector: 0.1, volAdj: 2, trend: 0.3, tradedValueCr: 400, avgVol20: 1e7, avgVol50: 9e6, quality: null }],
     rankingTotal: 87,
     stocks: [
-      { symbol: "TCS", name: "Tata Consultancy Services Ltd.", group: "large", sector: "Information Technology", close: 4000, changePct: 1.2, sma50: 3800, sma200: 3600, trend: "Uptrend", rsNifty: 12, rsPercentile: 88, momentumRank: 5, momentumScore: 80, strategies: [{ strategyId: "multi-factor-momentum", status: "no", passed: 6, total: 8 }, { strategyId: "momentum-swing", status: "BUY", passed: 9, total: 9 }, { strategyId: "ema-pullback", status: "WATCH", passed: 9, total: 12 }] },
+      { symbol: "TCS", name: "Tata Consultancy Services Ltd.", group: "large", sector: "Information Technology", close: 4000, changePct: 1.2, sma50: 3800, sma200: 3600, trend: "Uptrend", rsNifty: 12, rsPercentile: 88, momentumRank: 5, momentumScore: 80, strategies: [{ strategyId: "multi-factor-momentum", status: "no", passed: 6, total: 8 }, { strategyId: "momentum-swing", status: "BUY", passed: 9, total: 9 }, { strategyId: "ema-cross", status: "WATCH", passed: 9, total: 12 }] },
     ],
     skipped: [], warnings: ["Today's index members are used for every past date (survivorship bias)."],
   },
@@ -65,7 +65,7 @@ const SETTINGS: Settings = {
   risk: { riskPerTradePct: 1, maxPositionPct: 20, maxSectorPct: 25, maxOpenPositions: 10, regimeFilter: { enabled: true, maPeriod: 200, exposureMultiplier: 0.5 } },
   costs: { brokeragePct: 0, brokerageMaxPerOrder: 0, sttPct: 0.1, exchangePct: 0.00307, sebiPerCrore: 10, ipftPerCrore: 0.01, stampBuyPct: 0.015, gstPct: 18, dpPerSell: 15.34, slippageBps: 10 },
   universes: { large: true, mid: true, small: true },
-  strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "momentum-swing": { enabled: true, capitalPct: 25 }, "ema-pullback": { enabled: true, capitalPct: 25 } },
+  strategyControl: { "multi-factor-momentum": { enabled: true, capitalPct: 50 }, "momentum-swing": { enabled: true, capitalPct: 25 }, "ema-cross": { enabled: true, capitalPct: 25 } },
   backtest: { riskFreePct: 6.5 },
 };
 
@@ -77,8 +77,8 @@ function mockApi(opts: { scan?: boolean; ranked?: boolean; edited?: boolean } = 
     if (url.includes("/engine/chart/")) return new Response(JSON.stringify({ error: { code: "NO_HISTORY", message: "Load price history first." } }), { status: 409, headers: { "Content-Type": "application/json" } });
     if (url.includes("/engine/symbols")) return json({ items: [{ symbol: "TATAMOTORS", name: "Tata Motors Ltd.", group: "large", sector: "Automobile", inLists: true }, { symbol: "TATAELXSI", name: "Tata Elxsi Ltd.", group: "mid", sector: "Information Technology", inLists: true }] });
     if (url.includes("/engine/scan")) return json(opts.scan === false ? { job: null, result: null, note: "" } : SCAN);
-    if (url.includes("/engine/leaderboard")) return json({ result: opts.ranked ? { rows: [row("momentum-swing", "Momentum swing", 1, "top"), row("multi-factor-momentum", "Multi-factor momentum", 2, "top"), row("ema-pullback", "EMA trend pullback", null, "too-few-trades")], from: "2016-12-09", to: "2026-12-11", years: 10, warnings: [], finishedAt: "2026-12-11T11:00:00Z", benchmark: { name: "NIFTY 50", totalReturnPct: 180, cagrPct: 10.8, maxDrawdownPct: 38 } } : null });
-    if (url.includes("/engine/strategies")) return json({ items: [strategy(1, "multi-factor-momentum", "Multi-factor momentum"), strategy(2, "momentum-swing", "Momentum swing"), strategy(3, "ema-pullback", "EMA trend pullback")], note: "" });
+    if (url.includes("/engine/leaderboard")) return json({ result: opts.ranked ? { rows: [row("momentum-swing", "Momentum swing", 1, "top"), row("multi-factor-momentum", "Multi-factor momentum", 2, "top"), row("ema-cross", "EMA 20/50 crossover", null, "too-few-trades")], from: "2016-12-09", to: "2026-12-11", years: 10, warnings: [], finishedAt: "2026-12-11T11:00:00Z", benchmark: { name: "NIFTY 50", totalReturnPct: 180, cagrPct: 10.8, maxDrawdownPct: 38 } } : null });
+    if (url.includes("/engine/strategies")) return json({ items: [strategy(1, "multi-factor-momentum", "Multi-factor momentum"), strategy(2, "momentum-swing", "Momentum swing"), strategy(3, "ema-cross", "EMA 20/50 crossover")], note: "" });
     if (url.includes("/engine/settings/export")) return json({ app: "StockPilot AI", version: 2, settings: SETTINGS, strategyParams: {} });
     if (url.includes("/engine/settings")) return json({ settings: SETTINGS, edited: opts.edited ?? false, method: init?.method });
     if (url.includes("/engine/data")) return json({ symbols: 0, indexBars: 0, firstDate: null, lastDate: null, years: 0, updatedAt: null, job: null, suspectGaps: [], suspectGapCount: 0, reference: [], universes: [], note: "In memory." });
@@ -211,8 +211,8 @@ describe("pages", () => {
     expect(await screen.findByText("NIFTY 50 bought and held")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Load 11 years" })).toBeDisabled();
     expect(await screen.findByRole("radio", { name: /1\. Multi-factor momentum/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: /3\. EMA trend pullback/ }));
-    expect(screen.getByText("EMA trend pullback rules.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /3\. EMA 20\/50 crossover/ }));
+    expect(screen.getByText("EMA 20/50 crossover rules.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "All three together" }));
     expect(screen.getByText(/share one account/)).toBeInTheDocument();
     expect(screen.getByLabelText("Capital (₹)")).toHaveValue(1000000);

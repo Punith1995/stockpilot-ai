@@ -25,15 +25,15 @@ const iso = (k: number) => new Date(Date.UTC(2026, 0, 1 + k)).toISOString().slic
 const flat = candles.map(() => 100);
 const chart: BacktestChart = {
   symbol: "TCS", name: "Tata Consultancy Services Ltd.", sector: "IT", from: "2016-01-01", to: "2026-12-11", note: null, candles,
-  ema9: flat, ema20: flat, ema21: flat, ema50: flat, sma50: flat, sma200: flat,
+  ema9: flat, ema20: flat, ema21: flat, ema50: flat, sma9: flat, sma21: flat, sma50: flat, sma200: flat,
   positions: [
-    { positionId: "P1", strategyId: "ema-pullback", strategyName: "EMA trend pullback", tag: "Pullback", open: false, entryDate: iso(20), entryPrice: 121, qty: 40, initialStop: 115, target1: 130, target2: 139,
+    { positionId: "P1", strategyId: "ema-cross", strategyName: "EMA 20/50 crossover", tag: "Pullback", open: false, entryDate: iso(20), entryPrice: 121, qty: 40, initialStop: 115, target1: 130, target2: 139,
       exits: [{ date: iso(30), price: 130, qty: 20, reason: "target", netPnl: 170 }, { date: iso(40), price: 135, qty: 20, reason: "trailing stop", netPnl: 270 }], netPnl: 440, returnPct: 9.1, daysHeld: 20 },
-    { positionId: "P2", strategyId: "ema-pullback", strategyName: "EMA trend pullback", tag: "Crossover", open: false, entryDate: iso(70), entryPrice: 171, qty: 30, initialStop: 165, target1: 180, target2: null,
+    { positionId: "P2", strategyId: "ema-cross", strategyName: "EMA 20/50 crossover", tag: "Crossover", open: false, entryDate: iso(70), entryPrice: 171, qty: 30, initialStop: 165, target1: 180, target2: null,
       exits: [{ date: iso(74), price: 165, qty: 30, reason: "stop", netPnl: -190 }], netPnl: -190, returnPct: -3.7, daysHeld: 4 },
   ],
 };
-const view = { strategies: [{ id: "ema-pullback", name: "EMA trend pullback", params: {}, capitalShare: 1 }], run: { trades: [], traded: [{ symbol: "TCS", trades: 2, netPnl: 250, open: false }, { symbol: "INFY", trades: 1, netPnl: -90, open: false }] } } as unknown as BacktestView;
+const view = { strategies: [{ id: "ema-cross", name: "EMA 20/50 crossover", params: {}, capitalShare: 1 }], run: { trades: [], traded: [{ symbol: "TCS", trades: 2, netPnl: 250, open: false }, { symbol: "INFY", trades: 1, netPnl: -90, open: false }] } } as unknown as BacktestView;
 
 describe("trade chart", () => {
   it("names each kind of sell", () => {

@@ -140,7 +140,7 @@ export interface ChartMarker { time: number; day: string; strategyId: string; ac
 export interface ChartLevels { strategyId: string; kind: "position"; entry: number; stop: number | null; target1: number | null; target2: number | null }
 export interface ChartData extends StockTag {
   symbol: string; timeframe: "1D" | "1W"; candles: Candle[];
-  ema9: Series; ema20: Series; ema21: Series; ema50: Series; sma20: Series; sma50: Series; sma150: Series; sma200: Series;
+  ema9: Series; ema20: Series; ema21: Series; ema50: Series; sma9: Series; sma21: Series; sma20: Series; sma50: Series; sma150: Series; sma200: Series;
   rsi14: Series; macd: Series; macdSignal: Series; macdHist: Series; adx14: Series; atr14: Series;
   markers: ChartMarker[]; markerSource: "scan" | "none"; scannedAt: string | null; levels: ChartLevels[]; names: Record<string, string>;
 }
@@ -168,6 +168,6 @@ export interface BacktestTradePosition {
 }
 export interface BacktestChart {
   symbol: string; name: string | null; sector: string | null; from: string | null; to: string; note: string | null;
-  candles: Candle[]; ema9: Series; ema20: Series; ema21: Series; ema50: Series; sma50: Series; sma200: Series;
+  candles: Candle[]; ema9: Series; ema20: Series; ema21: Series; ema50: Series; sma9: Series; sma21: Series; sma50: Series; sma200: Series;
   positions: BacktestTradePosition[];
 }

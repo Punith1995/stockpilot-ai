@@ -178,10 +178,10 @@ describe("data layer", () => {
 
 describe("parameters", () => {
   it("merges config layers and rejects unknown keys, wrong types and bad choices", () => {
-    const def = STRATEGIES.find((s) => s.id === "ema-pullback")!;
+    const def = STRATEGIES.find((s) => s.id === "ema-cross")!;
     expect(mergeParams(def, { rsiMin: 55 }).rsiMin).toBe(55);
     expect(() => mergeParams(def, { rsiMinn: 25 })).toThrow(/unknown/);
     expect(() => mergeParams(def, { rsiMin: "25" })).toThrow(/number/);
-    expect(() => mergeParams(def, { entryMethod: "breakout" })).toThrow(/one of/);
+    expect(() => mergeParams(def, { trendFilter: "breakout" })).toThrow(/one of/);
   });
 });

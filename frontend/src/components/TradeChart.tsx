@@ -9,9 +9,9 @@ import { OVERLAYS, type Overlay } from "./overlays";
 import { Empty, Select, fmt, tone } from "./ui";
 import type { BacktestChart, BacktestTradePosition, BacktestView } from "../types";
 
-const SWING: Overlay[] = ["ema20", "ema50"];
-const PORTFOLIO: Overlay[] = ["sma50", "sma200"];
-const CHOICES: Overlay[] = ["ema9", "ema20", "ema21", "ema50", "sma50", "sma200"];
+/** The averages each strategy uses, shown by default. */
+const DEFAULT_OVERLAYS: Record<string, Overlay[]> = { "multi-factor-momentum": ["sma50", "sma200"], "momentum-swing": ["sma9", "sma21"], "ema-cross": ["ema20", "ema50"] };
+const CHOICES: Overlay[] = ["sma9", "sma21", "ema20", "ema50", "sma50", "sma200", "ema9", "ema21"];
 
 /** Short words for why a sell happened, for the arrow labels. */
 export function exitWord(reason: string): string {
@@ -44,8 +44,7 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
   const symbol = pick?.symbol ?? null;
   const q = useQuery({ queryKey: ["bt-chart", id, symbol], queryFn: () => api<BacktestChart>(`/engine/jobs/${id}/chart/${encodeURIComponent(symbol!)}`), enabled: !!symbol, retry: false, staleTime: Infinity });
   const d = q.data;
-  const portfolio = r.strategies.every((s) => s.id === "multi-factor-momentum" || s.id === "momentum-swing");
-  const [overlays, setOverlays] = useState<Overlay[]>(portfolio ? PORTFOLIO : SWING);
+  const [overlays, setOverlays] = useState<Overlay[]>(() => [...new Set(r.strategies.flatMap((s) => DEFAULT_OVERLAYS[s.id] ?? ["ema20", "ema50"]))]);
   const positions = d?.positions ?? [];
   const [sel, setSel] = useState(0);
   useEffect(() => {

@@ -30,8 +30,12 @@ export const MOMENTUM_DEFAULTS = {
   longDays: 252,
   volDays: 126,
   rsDays: 126,
-  trendRule: "sma50AboveSma200", // or "priceAboveBoth": only price above both averages
-  ma200RisingDays: 20,
+  fastSma: 50, // the trend filters' averages: close above both, fast above slow, slow rising
+  slowSma: 200,
+  // "sma50AboveSma200": close above both SMAs and the fast above the slow; "priceAboveBoth": close above both;
+  // "fastAboveSlow": only the fast SMA above the slow one (a close under either is allowed, so dips can be bought)
+  trendRule: "sma50AboveSma200",
+  ma200RisingDays: 20, // the slow SMA rising over this many days
   minTradedValueCr: 5, // average daily traded value over 20 days, ₹ crore
   w6: 25, w12: 25, wRs: 20, wVolAdj: 20, wTrend: 10, wQuality: 0,
   useFundamentals: false,
@@ -43,7 +47,7 @@ export const MOMENTUM_DEFAULTS = {
 export type MomentumParams = typeof MOMENTUM_DEFAULTS;
 type MP = MomentumParams;
 
-interface SymPrep { sma50: Float64Array; sma200: Float64Array; vol: Float64Array; tv: Float64Array; v20: Float64Array; v50: Float64Array }
+interface SymPrep { fast: Float64Array; slow: Float64Array; vol: Float64Array; tv: Float64Array; v20: Float64Array; v50: Float64Array }
 export interface MomPrep { per: Map<string, SymPrep>; tables: Map<number, MomentumTable> }
 
 export interface MomentumRow {
@@ -55,10 +59,15 @@ export interface MomentumRow {
 }
 export interface MomentumTable { d: number; rows: MomentumRow[]; ranked: MomentumRow[]; fundamentalsUsed: boolean }
 
-const need = (p: MP) => p.skipDays + p.longDays;
+const need = (p: MP) => Math.max(p.skipDays + p.longDays, p.slowSma + p.ma200RisingDays);
+
+/** "6 months", "1 month", "3 months" for a number of trading days (21 a month). */
+const months = (days: number) => (days % 21 === 0 ? `${days / 21} month${days === 21 ? "" : "s"}` : `${days} days`);
+/** What the skipped recent days are called in labels. */
+const skipped = (days: number) => (days === 21 ? "last month" : days === 5 ? "last week" : `last ${days} days`);
 
 function prepSymbol(b: Bars, p: MP): SymPrep {
-  return { sma50: sma(b.c, 50), sma200: sma(b.c, 200), vol: rollingVol(b.c, p.volDays), tv: tradedValueCr(b, 20), v20: sma(b.v, 20), v50: sma(b.v, 50) };
+  return { fast: sma(b.c, p.fastSma), slow: sma(b.c, p.slowSma), vol: rollingVol(b.c, p.volDays), tv: tradedValueCr(b, 20), v20: sma(b.v, 20), v50: sma(b.v, 50) };
 }
 
 /** The per-stock numbers momentumTable needs, for every stock in the dataset. */
@@ -96,16 +105,18 @@ export function momentumTable(data: Dataset, d: number, p: MP, prep: MomPrep): M
     const rsSector = sector ? relStrength(m6, mkt.sectorRet(sector, d, p.rsDays)) : NaN;
     const annVol = s.vol[i] * Math.sqrt(252);
     const volAdj = annVol > 0 ? ((m6x + m12x) / 2) / annVol : NaN;
-    const trend = c / s.sma200[i] - 1;
+    const trend = c / s.slow[i] - 1;
     let quality: number | null = null;
     if (useFund) quality = fundamentalScore(data.fundamentals!.asOf(sym, day), c)?.score ?? null;
     const checks: Check[] = [
-      { label: `Close above the 50-day SMA (${fmt(s.sma50[i])})`, pass: c > s.sma50[i], kind: "setup" },
-      { label: `Close above the 200-day SMA (${fmt(s.sma200[i])})`, pass: c > s.sma200[i], kind: "setup" },
-      ...(p.trendRule === "sma50AboveSma200" ? [{ label: "50-day SMA above the 200-day SMA", pass: s.sma50[i] > s.sma200[i], kind: "setup" as const }] : []),
-      { label: `200-day SMA rising over ${p.ma200RisingDays} days`, pass: s.sma200[i] > s.sma200[i - p.ma200RisingDays], kind: "setup" },
-      { label: `Stronger than NIFTY 50 over 6 months (${pct(rsNifty)})`, pass: rsNifty > 0, kind: "setup" },
-      { label: `Momentum positive (6 and 12 months, last month left out: ${pct(m6x)}, ${pct(m12x)})`, pass: (m6x + m12x) / 2 > 0, kind: "setup" },
+      ...(p.trendRule !== "fastAboveSlow" ? [
+        { label: `Close above the ${p.fastSma}-day SMA (${fmt(s.fast[i])})`, pass: c > s.fast[i], kind: "setup" as const },
+        { label: `Close above the ${p.slowSma}-day SMA (${fmt(s.slow[i])})`, pass: c > s.slow[i], kind: "setup" as const },
+      ] : []),
+      ...(p.trendRule === "sma50AboveSma200" || p.trendRule === "fastAboveSlow" ? [{ label: `${p.fastSma}-day SMA above the ${p.slowSma}-day SMA (${fmt(s.fast[i])} vs ${fmt(s.slow[i])})`, pass: s.fast[i] > s.slow[i], kind: "setup" as const }] : []),
+      { label: `${p.slowSma}-day SMA rising over ${p.ma200RisingDays} days`, pass: s.slow[i] > s.slow[i - p.ma200RisingDays], kind: "setup" },
+      { label: `Stronger than NIFTY 50 over ${months(p.rsDays)} (${pct(rsNifty)})`, pass: rsNifty > 0, kind: "setup" },
+      { label: `Momentum positive (${months(p.shortDays).replace(/ months?$/, "")} and ${months(p.longDays)}, ${skipped(p.skipDays)} left out: ${pct(m6x)}, ${pct(m12x)})`, pass: (m6x + m12x) / 2 > 0, kind: "setup" },
       { label: `Traded value ₹${fmt(s.tv[i], 1)} cr a day (needs ₹${p.minTradedValueCr} cr)`, pass: s.tv[i] >= p.minTradedValueCr, kind: "setup" },
       ...(useFund ? [{ label: `Fundamental score ${quality ?? "—"} of 7 (needs ${p.minFundScore})`, pass: quality != null && quality >= p.minFundScore, kind: "setup" as const }] : []),
     ];
@@ -150,10 +161,10 @@ function dailyExitReason(ctx: StrategyCtx<MP>, pos: Position): { reason: string;
   const i = barToday(ctx.data, pos.symbol, ctx.d);
   if (!b || !s || i < 0) return null;
   const c = b.c[i];
-  if (p.exitBelowSma50 && c < s.sma50[i]) return { reason: `closed below the 50-day SMA (${fmt(s.sma50[i])})`, checks: [{ label: `Close ${fmt(c)} below the 50-day SMA ${fmt(s.sma50[i])}`, pass: false }] };
+  if (p.exitBelowSma50 && c < s.fast[i]) return { reason: `closed below the ${p.fastSma}-day SMA (${fmt(s.fast[i])})`, checks: [{ label: `Close ${fmt(c)} below the ${p.fastSma}-day SMA ${fmt(s.fast[i])}`, pass: false }] };
   if (p.exitOnNegativeMomentum && i >= need(p)) {
     const m6x = b.c[i - p.skipDays] / b.c[i - p.skipDays - p.shortDays] - 1, m12x = b.c[i - p.skipDays] / b.c[i - p.skipDays - p.longDays] - 1;
-    if ((m6x + m12x) / 2 < 0) return { reason: `momentum turned negative (6 and 12 months: ${pct(m6x)}, ${pct(m12x)})`, checks: [{ label: "Momentum positive", pass: false }] };
+    if ((m6x + m12x) / 2 < 0) return { reason: `momentum turned negative (${months(p.shortDays).replace(/ months?$/, "")} and ${months(p.longDays)}: ${pct(m6x)}, ${pct(m12x)})`, checks: [{ label: "Momentum positive", pass: false }] };
   }
   if (p.trailingStopPct > 0) {
     const hc = highestCloseSince(b, pos, i);
@@ -170,7 +181,7 @@ export const multiFactorMomentum: StrategyDef<MP> = {
   kind: "portfolio",
   rebalance: "monthly",
   defaults: MOMENTUM_DEFAULTS,
-  choices: { trendRule: ["sma50AboveSma200", "priceAboveBoth"] },
+  choices: { trendRule: ["sma50AboveSma200", "priceAboveBoth", "fastAboveSlow"] },
   scenarios: [
     { name: "Top 15, keep until 25", params: { portfolioSize: 15, retainRank: 25 } },
     { name: "Top 35, keep until 55", params: { portfolioSize: 35, retainRank: 55 } },
@@ -233,7 +244,7 @@ export const multiFactorMomentum: StrategyDef<MP> = {
     const checks: Check[] = [...row.checks];
     if (row.eligible) checks.push({ label: `Rank ${row.rank} of ${table.ranked.length} (the top ${p.portfolioSize} are held)`, pass: row.rank! <= p.portfolioSize, kind: "trigger" });
     if (!row.eligible) return { checks, entry: null, watch: null, score: undefined };
-    const stopRef = Math.max(s.sma50[i], p.trailingStopPct > 0 ? row.close * (1 - p.trailingStopPct / 100) : -Infinity);
+    const stopRef = Math.max(s.fast[i], p.trailingStopPct > 0 ? row.close * (1 - p.trailingStopPct / 100) : -Infinity);
     if (row.rank! <= p.portfolioSize) {
       return {
         checks, watch: null, score: row.score ?? undefined,

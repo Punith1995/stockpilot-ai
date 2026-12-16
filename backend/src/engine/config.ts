@@ -64,7 +64,7 @@ export const engineConfigSchema = z.object({
   strategyControl: z.object({
     "multi-factor-momentum": control(50),
     "momentum-swing": control(25),
-    "ema-pullback": control(25),
+    "ema-cross": control(25),
   }).default({}),
   ranking: z.object({
     minPositions: z.number().int().min(1).default(20), // fewer closed trades than this is too little evidence to rank
@@ -78,7 +78,7 @@ export type EngineConfig = z.infer<typeof engineConfigSchema>;
 export type CostConfig = EngineConfig["costs"];
 export type RiskConfig = EngineConfig["risk"];
 export type StrategyId = keyof EngineConfig["strategyControl"];
-export const STRATEGY_IDS: StrategyId[] = ["multi-factor-momentum", "momentum-swing", "ema-pullback"];
+export const STRATEGY_IDS: StrategyId[] = ["multi-factor-momentum", "momentum-swing", "ema-cross"];
 
 export const CONFIG_URL = new URL("../../config/engine.json", import.meta.url);
 
@@ -126,7 +126,7 @@ export const settingsPatchSchema = z.object({
     ipftPerCrore: n(0, 100), stampBuyPct: n(0, 1), gstPct: n(0, 50), dpPerSell: n(0, 100), slippageBps: n(0, 200),
   }).partial().strict(),
   universes: z.object({ large: z.boolean(), mid: z.boolean(), small: z.boolean() }).partial().strict(),
-  strategyControl: z.object({ "multi-factor-momentum": ctlPatch, "momentum-swing": ctlPatch, "ema-pullback": ctlPatch }).partial().strict(),
+  strategyControl: z.object({ "multi-factor-momentum": ctlPatch, "momentum-swing": ctlPatch, "ema-cross": ctlPatch }).partial().strict(),
   backtest: z.object({ riskFreePct: n(0, 20) }).partial().strict(),
 }).partial().strict();
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;

@@ -59,7 +59,7 @@ const DATA = market();
 const TEST_PARAMS: Record<string, Record<string, unknown>> = {
   "multi-factor-momentum": { minTradedValueCr: 0, portfolioSize: 5, retainRank: 8 },
   "momentum-swing": { minTradedValueCr: 0 },
-  "ema-pullback": { minTradedValueCr: 0 },
+  "ema-cross": { minTradedValueCr: 0 },
 };
 
 describe("no look-ahead", () => {

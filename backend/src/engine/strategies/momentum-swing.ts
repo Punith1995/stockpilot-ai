@@ -1,10 +1,11 @@
 /**
  * Strategy 2: Momentum swing (2 to 10 trading days).
  *
- * The same stocks as strategy 1, multi-factor momentum: every stock in the selected lists is checked
- * against the same filters (close above the 50 and 200-day SMAs, 50 above 200, 200 rising, stronger
- * than NIFTY 50 over 6 months, positive 6 and 12-month momentum, enough liquidity) and ranked by the
- * same composite score. Only the top 25 are traded, for days instead of months, on either daily entry:
+ * Strategy 1's multi-factor momentum ranking (the same code: stronger than NIFTY 50 over 6 months,
+ * positive 6 and 12-month momentum, enough liquidity, ranked by the same composite score), with
+ * short-term averages for the trend instead of the 50 and 200-day SMAs: the 9-day SMA above the
+ * 21-day SMA and the 21-day SMA rising over 3 days. The close may dip under the averages, so dips can
+ * be bought. Only the top 25 are traded, for days, on either entry:
  *  - Dip: RSI(2) fell to 20 or lower in the last 3 candles and today the close is above the previous
  *    candle's high: the short dip has turned back up.
  *  - Breakout: the close is above the highest high of the previous 10 candles, on volume at least
@@ -14,7 +15,7 @@
  * Stop 1.5 ATR below entry (a stop more than 6% away rejects the trade). Half is sold at 1.5R (the stop
  * then moves to breakeven), the rest at 3R or on a trailing stop 2 ATR below the highest close. The
  * trade is closed after 10 trading days at the latest, and earlier when the stock drops out of the top
- * 40 or fails a momentum filter (for example a close below the 50-day SMA), like strategy 1.
+ * 40 or fails a filter (for example the 9-day SMA falling below the 21-day SMA).
  */
 import { atr, avgPrior, rollingMax, rsi } from "../indicators.js";
 import { membersOf, swingStrategy, type Evaluation } from "../strategy.js";
@@ -23,6 +24,9 @@ import { fmt, pct } from "./market.js";
 import { MOMENTUM_DEFAULTS, momentumPrep, momentumTable, type MomentumParams, type MomentumRow, type MomPrep } from "./momentum.js";
 
 export const MOMENTUM_SWING_DEFAULTS = {
+  fastSma: 9, // short-term trend: the 9-day SMA above the 21-day SMA ...
+  slowSma: 21,
+  slowRisingDays: 3, // the 21-day SMA rising over this many days
   topRank: 25, // trade only the top 25 of the momentum ranking (the stocks strategy 1 holds)
   keepRank: 40, // sell when the stock drops out of the top 40
   entry: "dipOrBreakout", // "dip", "breakout" or "dipOrBreakout"
@@ -74,7 +78,7 @@ const fired = (t: { dip: boolean; breakout: boolean }) => t.dip || t.breakout;
 export const momentumSwing = swingStrategy<SP, SS>({
   id: "momentum-swing",
   name: "Momentum swing",
-  summary: "For 2 to 10 trading days, in the same stocks as strategy 1: the top 25 of the momentum ranking (above the 50 and 200-day SMAs, stronger than NIFTY 50, positive 6 and 12-month momentum). Buy when a short dip turns up (RSI(2) at 20 or lower in the last 3 candles, then a close above the previous high) or on a close above the 10-day high with 1.3× volume. One alert per move. Stop 1.5 ATR (max 6%); half at 1.5R, the rest at 3R or a 2 ATR trailing stop; sold after 10 days at the latest, or when the stock leaves the top 40 or fails a momentum filter.",
+  summary: "For 2 to 10 trading days: the top 25 of strategy 1's momentum ranking (stronger than NIFTY 50, positive 6 and 12-month momentum), with a short-term trend of the 9-day SMA above the 21-day SMA and the 21-day SMA rising. Buy when a short dip turns up (RSI(2) at 20 or lower in the last 3 candles, then a close above the previous high) or on a close above the 10-day high with 1.3× volume. One alert per move. Stop 1.5 ATR (max 6%); half at 1.5R, the rest at 3R or a 2 ATR trailing stop; sold after 10 days at the latest, or when the stock leaves the top 40 or fails a momentum filter.",
   defaults: MOMENTUM_SWING_DEFAULTS,
   choices: { entry: ["dipOrBreakout", "dip", "breakout"] },
   scenarios: [
@@ -89,6 +93,8 @@ export const momentumSwing = swingStrategy<SP, SS>({
     { name: "Trail only, no 3R target", params: { target2R: 0 } },
     { name: "Stop 2 ATR", params: { stopAtr: 2, maxStopPct: 8 } },
     { name: "Breakout volume 2×", params: { volMult: 2 } },
+    { name: "10 and 20-day SMAs", params: { fastSma: 10, slowSma: 20 } },
+    { name: "20 and 50-day SMAs", params: { fastSma: 20, slowSma: 50, slowRisingDays: 10 } },
   ],
   requires: {},
   universes: () => ["selected"],
@@ -98,7 +104,8 @@ export const momentumSwing = swingStrategy<SP, SS>({
     return { rsi2: rsi(b.c, 2), atr: atr(b.h, b.l, b.c, 14), hiPrev: rollingMax(b.h, Math.max(1, p.breakoutDays), false), volAvg: avgPrior(b.v, 20) };
   },
   prepareMarket(data: Dataset, p: SP): SM {
-    const mp: MomentumParams = { ...MOMENTUM_DEFAULTS, minTradedValueCr: p.minTradedValueCr };
+    // strategy 1's ranking, with the short-term SMAs for the trend filter
+    const mp: MomentumParams = { ...MOMENTUM_DEFAULTS, minTradedValueCr: p.minTradedValueCr, fastSma: p.fastSma, slowSma: p.slowSma, ma200RisingDays: p.slowRisingDays, trendRule: "fastAboveSlow" };
     return { mom: momentumPrep(data, mp), mp, days: new Map() };
   },
   candidates: (ctx) => membersOf(ctx, ["selected"]),
