@@ -7,8 +7,8 @@ import { Book, newBookState } from "../src/engine/book.js";
 import { ema, rollingMax } from "../src/engine/indicators.js";
 import { fundamentalsTable } from "../src/engine/data/reference.js";
 import { mergeParams, STRATEGIES } from "../src/engine/strategies/index.js";
-import { momentumTable } from "../src/engine/strategies/momentum.js";
-import { downDayCounts, trendReversal } from "../src/engine/strategies/trend-reversal.js";
+import { MOMENTUM_DEFAULTS, momentumPrep, momentumTable } from "../src/engine/strategies/momentum.js";
+import { momentumSwing } from "../src/engine/strategies/momentum-swing.js";
 import { emaPullback, lastSwingLow } from "../src/engine/strategies/ema-pullback.js";
 import { weeklySeries, weekday } from "../src/engine/strategies/weekly.js";
 import { runScan } from "../src/engine/scan.js";
@@ -31,22 +31,20 @@ const passed = (checks: { label: string; pass: boolean }[], re: RegExp) => check
 
 const trend = (n: number) => Array.from({ length: n }, (_, i) => 100 * 1.003 ** i * (1 + 0.004 * Math.sin(i / 3)));
 
-/**
- * 200 rising candles, a 40-candle downtrend, a bounce and a higher low, then a zig-zag rise. Bar k is the
- * first candle where the trend-reversal rules all pass (volume switched off to find it); its volume is
- * `volume` (2× the usual by default). `after` more candles of the same rise follow.
- */
-function reversalMarket(after = 0, volume = 2000): Dataset {
-  const c = trend(200);
-  for (let i = 0; i < 40; i++) c.push(c[c.length - 1] * 0.993);
-  for (let i = 0; i < 10; i++) c.push(c[c.length - 1] * 1.004);
-  for (let i = 0; i < 6; i++) c.push(c[c.length - 1] * 0.997);
-  for (let i = 0; i < 80; i++) c.push(c[c.length - 1] * (i % 2 ? 0.994 : 1.014));
-  const probe = dataset([barsFromCloses("Z", c, undefined, 0.8)], { index: flatIndex(c.length) });
-  let k = 250;
-  while (!trendReversal.explain!(ctxFor("trend-reversal", probe, { volMult: 0 }, k), "Z")!.entry) k++;
-  const cc = c.slice(0, k + 1 + after);
-  return dataset([barsFromCloses("Z", cc, cc.map((_, i) => (i === k ? volume : 1000)), 0.8)], { index: flatIndex(cc.length) });
+/** A steady leader for 320 candles, a 3-candle dip, then a close above the previous candle's high (the last candle), then `next` more candles (× each). */
+function dipMarket(next: number[] = []): Dataset {
+  const c = trend(320);
+  for (let i = 0; i < 3; i++) c.push(c[c.length - 1] * 0.985);
+  c.push(c[c.length - 1] * 1.02);
+  for (const k of next) c.push(c[c.length - 1] * k);
+  return dataset([barsFromCloses("Z", c, undefined, 0.8)], { index: flatIndex(c.length) });
+}
+
+/** A steady leader for 320 candles, then a 3% jump to a new 10-day high on `volume` (1,000 is the average). */
+function breakoutMarket(volume: number): Dataset {
+  const c = trend(320);
+  c.push(c[c.length - 1] * 1.03);
+  return dataset([barsFromCloses("Z", c, c.map((_, i) => (i === c.length - 1 ? volume : 1000)), 0.8)], { index: flatIndex(c.length) });
 }
 
 /** Uptrend, an 8-day dip, then a rise until the 9 EMA crosses back above the 21 EMA (bar k), on 2× volume. */
@@ -153,82 +151,83 @@ describe("strategy 1: multi-factor momentum", () => {
 
 // ------------------------------------------------------------------ strategy 2
 
-describe("strategy 2: trend reversal", () => {
-  it("counts the candles with the 20 EMA below the 50 EMA over a rolling window", () => {
-    const e20 = Float64Array.from([1, 1, 3, 1, 3, 3]), e50 = Float64Array.from([2, 2, 2, 2, 2, 2]);
-    expect(Array.from(downDayCounts(e20, e50, 3))).toEqual([1, 2, 2, 2, 1, 1]);
+describe("strategy 2: momentum swing", () => {
+  it("trades only the top of strategy 1's momentum ranking", () => {
+    const data = momentumMarket();
+    const ctx = ctxFor("momentum-swing", data, { topRank: 2 });
+    const t = momentumTable(data, ctx.d, { ...MOMENTUM_DEFAULTS, minTradedValueCr: 0 }, momentumPrep(data, { ...MOMENTUM_DEFAULTS, minTradedValueCr: 0 }));
+    const top = momentumSwing.explain!(ctx, t.ranked[0].symbol)!;
+    expect(passed(top.checks, /Momentum rank 1 of/)).toBe(true);
+    const third = momentumSwing.explain!(ctx, t.ranked[2].symbol)!;
+    expect(passed(third.checks, /Momentum rank 3 of/)).toBe(false);
+    expect(third.entry).toBeNull();
+    const f = momentumSwing.explain!(ctx, "F")!; // fails the 200-day SMA filter, as in strategy 1
+    expect(passed(f.checks, /200-day SMA \(/)).toBe(false);
+    expect(f.checks.some((c) => /Momentum rank/.test(c.label))).toBe(false);
+    expect(f.entry).toBeNull();
   });
 
-  it("buys the first breakout after a downtrend turns up: 1.5 ATR stop, half at 1.5R, the rest at 3R or trailing, out after 15 days", () => {
-    const data = reversalMarket();
-    const ev = trendReversal.explain!(ctxFor("trend-reversal", data), "Z")!;
+  it("buys a dip that turns up: 1.5 ATR stop, half at 1.5R, the rest at 3R or trailing, out after 10 days", () => {
+    const data = dipMarket();
+    const ev = momentumSwing.explain!(ctxFor("momentum-swing", data), "Z")!;
     expect(ev.entry).not.toBeNull();
-    for (const re of [/Earlier downtrend/, /Higher low/, /Close above the 50 EMA/, /20 EMA rising/, /9 EMA above the 21 EMA/, /Stronger than NIFTY 50 over the last month/, /NIFTY 50 above its 50-day EMA/, /Breakout/, /Volume/, /RSI/, /First signal/, /Not stretched/]) expect(passed(ev.checks, re)).toBe(true);
-    expect(ev.entry!.tag).toBe("Reversal breakout");
+    for (const re of [/Close above the 50-day SMA/, /Stronger than NIFTY 50/, /Momentum positive/, /Momentum rank 1 of 1/, /^Dip turned up: RSI\(2\)/, /First signal/, /Stop 1.5 ATR/]) expect(passed(ev.checks, re)).toBe(true);
+    expect(ev.entry!.tag).toBe("Dip");
     expect(ev.entry!.stop!.atrMult).toBe(1.5);
     expect(ev.entry!.target).toEqual({ r: 1.5, fraction: 0.5, breakeven: true, secondR: 3 });
-    expect(ev.entry!.maxHoldDays).toBe(15);
+    expect(ev.entry!.maxHoldDays).toBe(10);
     const z = data.bars.get("Z")!;
-    expect(ev.entry!.maxEntryPrice).toBeCloseTo(z.c[z.length - 1] + ev.entry!.stop!.atr!, 6); // no buy after a gap of more than 1 ATR
+    expect(ev.entry!.maxEntryPrice).toBeCloseTo(z.c[z.length - 1] + ev.entry!.stop!.atr!, 6);
+    expect(momentumSwing.explain!(ctxFor("momentum-swing", data, { entry: "breakout" }), "Z")!.entry).toBeNull();
   });
 
-  it("needs an earlier downtrend: a stock that only went up gets no alert unless that rule is off", () => {
-    const c = trend(300);
-    const data = dataset([barsFromCloses("U", c, c.map((_, i) => (i === c.length - 1 ? 3000 : 1000)), 0.8)], { index: flatIndex(c.length) });
-    const ev = trendReversal.explain!(ctxFor("trend-reversal", data), "U")!;
-    expect(passed(ev.checks, /Earlier downtrend/)).toBe(false);
+  it("buys a close above the 10-day high on volume, but not without the volume", () => {
+    const ev = momentumSwing.explain!(ctxFor("momentum-swing", breakoutMarket(2000)), "Z")!;
+    expect(ev.entry?.tag).toBe("Breakout");
+    expect(ev.entry!.reason).toMatch(/above the 10-day high .* on 2.0× volume/);
+    expect(momentumSwing.explain!(ctxFor("momentum-swing", breakoutMarket(1000)), "Z")!.entry).toBeNull();
+    expect(momentumSwing.explain!(ctxFor("momentum-swing", breakoutMarket(2000), { entry: "dip" }), "Z")!.entry).toBeNull();
+  });
+
+  it("watches a top-ranked stock while it dips, and gives one alert per move", () => {
+    const data = dipMarket([1.02]);
+    const last = data.days.length - 1;
+    const dipping = momentumSwing.explain!(ctxFor("momentum-swing", data, {}, last - 2), "Z")!;
+    expect(dipping.entry).toBeNull();
+    expect(dipping.watch).toMatch(/^momentum rank 1, dipping \(RSI\(2\) \d+\): buy on a close above today's high/);
+    expect(momentumSwing.explain!(ctxFor("momentum-swing", data, {}, last - 1), "Z")!.entry).not.toBeNull();
+    const again = momentumSwing.explain!(ctxFor("momentum-swing", data), "Z")!;
+    expect(again.entry).toBeNull();
+    expect(passed(again.checks, /Already signalled 1 candle ago/)).toBe(false);
+    expect(momentumSwing.explain!(ctxFor("momentum-swing", data, { cooldown: 0 }), "Z")!.entry).not.toBeNull();
+  });
+
+  it("rejects a signal whose stop would be too far away", () => {
+    const ev = momentumSwing.explain!(ctxFor("momentum-swing", dipMarket(), { maxStopPct: 0.5 }), "Z")!;
     expect(ev.entry).toBeNull();
-    expect(trendReversal.explain!(ctxFor("trend-reversal", data, { downMinDays: 0 }), "U")!.checks.some((x) => /Earlier downtrend/.test(x.label))).toBe(false);
+    expect(ev.watch).toMatch(/^signal rejected: stop 1.5 atr/);
   });
 
-  it("needs volume on the breakout and NIFTY 50 above its 50-day EMA", () => {
-    const quiet = reversalMarket(0, 1000);
-    const q = trendReversal.explain!(ctxFor("trend-reversal", quiet), "Z")!;
-    expect(q.entry).toBeNull();
-    expect(passed(q.checks, /Volume/)).toBe(false);
-    const z = reversalMarket().bars.get("Z")!;
-    const falling = dataset([z], { index: flatIndex(z.length, undefined, false) });
-    const f = trendReversal.explain!(ctxFor("trend-reversal", falling), "Z")!;
-    expect(passed(f.checks, /NIFTY 50 above its 50-day EMA/)).toBe(false);
-    expect(f.entry).toBeNull();
-    expect(passed(trendReversal.explain!(ctxFor("trend-reversal", falling, { marketEma: 0, rsMonth: false }), "Z")!.checks, /Breakout/)).toBe(true);
+  it("sells when the stock leaves the top ranks or fails a momentum filter, like strategy 1", () => {
+    const data = momentumMarket();
+    const ctx = ctxFor("momentum-swing", data, { keepRank: 2 });
+    const market = (ctx.prep as { market: unknown }).market;
+    const t = momentumTable(data, ctx.d, { ...MOMENTUM_DEFAULTS, minTradedValueCr: 0 }, momentumPrep(data, { ...MOMENTUM_DEFAULTS, minTradedValueCr: 0 }));
+    const env = (sym: string) => ({ ctx, b: data.bars.get(sym)!, i: data.bars.get(sym)!.length - 1, symbol: sym });
+    expect(momentumSwing.rules.exit(null as never, env(t.ranked[0].symbol), {} as never, market)).toBeNull();
+    expect(momentumSwing.rules.exit(null as never, env(t.ranked[2].symbol), {} as never, market)?.reason).toBe(`momentum rank 3 is outside the top 2`);
+    expect(momentumSwing.rules.exit(null as never, env("F"), {} as never, market)?.reason).toMatch(/^no longer eligible: close above the (50|200)-day sma/);
   });
 
-  it("gives one alert per turn: later breakouts in the same rise do not alert again", () => {
-    const data = reversalMarket(8);
-    const k = data.days.length - 1 - 8;
-    expect(trendReversal.explain!(ctxFor("trend-reversal", data, {}, k), "Z")!.entry).not.toBeNull();
-    for (let d = k + 1; d < data.days.length; d++) {
-      const ev = trendReversal.explain!(ctxFor("trend-reversal", data, {}, d), "Z")!;
-      expect(ev.entry).toBeNull();
-      expect(ev.watch).toBeNull();
-    }
-    const again = trendReversal.explain!(ctxFor("trend-reversal", data, { firstWithin: 0, volMult: 0 }, k + 2), "Z")!;
-    expect(again.entry).not.toBeNull();
-  });
-
-  it("rejects a breakout whose stop would be too far away", () => {
-    const ev = trendReversal.explain!(ctxFor("trend-reversal", reversalMarket(), { maxStopPct: 0.5 }), "Z")!;
-    expect(ev.entry).toBeNull();
-    expect(ev.watch).toMatch(/^breakout rejected: stop 1.5 atr/);
-  });
-
-  it("trails the rest after target 1, and can sell on a close below a chosen EMA", () => {
-    const data = reversalMarket(6);
+  it("trails the rest after target 1", () => {
+    const data = dipMarket([1.01, 1.01, 1.01]);
     const z = data.bars.get("Z")!;
     const i = z.length - 1;
-    const params = mergeParams(def("trend-reversal"), LIQ, { exitEma: 9 });
-    const s = trendReversal.rules.prepareSymbol(z, params);
-    const ctx = ctxFor("trend-reversal", data, { exitEma: 9 }, i);
-    const env = { ctx, b: z, i, symbol: "Z" };
-    expect(trendReversal.rules.trail!(s, env, { entryDay: z.day[i - 5], target: { done: false } } as never, null)).toBeNull();
-    const hc = Math.max(...Array.from(z.c.slice(i - 5, i + 1)));
-    expect(trendReversal.rules.trail!(s, env, { entryDay: z.day[i - 5], target: { done: true } } as never, null)).toBeCloseTo(hc - 2 * s.atr[i], 6);
-    const e9 = ema(z.c, 9);
-    const below = z.c[i] < e9[i];
-    expect(trendReversal.rules.exit(s, env, {} as never, null)?.reason ?? null).toBe(below ? "closed below the 9 EMA" : null);
-    const off = trendReversal.rules.prepareSymbol(z, mergeParams(def("trend-reversal"), LIQ));
-    expect(trendReversal.rules.exit(off, { ...env, ctx: ctxFor("trend-reversal", data, {}, i) }, {} as never, null)).toBeNull();
+    const s = momentumSwing.rules.prepareSymbol(z, mergeParams(def("momentum-swing"), LIQ));
+    const env = { ctx: ctxFor("momentum-swing", data, {}, i), b: z, i, symbol: "Z" };
+    expect(momentumSwing.rules.trail!(s, env, { entryDay: z.day[i - 3], target: { done: false } } as never, null)).toBeNull();
+    const hc = Math.max(...Array.from(z.c.slice(i - 3, i + 1)));
+    expect(momentumSwing.rules.trail!(s, env, { entryDay: z.day[i - 3], target: { done: true } } as never, null)).toBeCloseTo(hc - 2 * s.atr[i], 6);
   });
 });
 
@@ -301,9 +300,9 @@ describe("execution rules", () => {
 
 describe("daily scan", () => {
   it("gives a fresh BUY with levels, a risk-based quantity and the conditions behind it", () => {
-    const data = reversalMarket();
+    const data = dipMarket();
     const cfg = testConfig({ scan: { lookback: 2, holdWindowDays: 60 } });
-    const res = runScan(cfg, data, [{ def: def("trend-reversal"), params: mergeParams(def("trend-reversal"), LIQ), capitalShare: 1 }], ["Z"]);
+    const res = runScan(cfg, data, [{ def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 1 }], ["Z"]);
     const buy = res.signals.find((s) => s.symbol === "Z" && s.type === "BUY")!;
     expect(buy.fresh).toBe(true);
     expect(buy.barsAgo).toBe(0);
@@ -312,33 +311,31 @@ describe("daily scan", () => {
     const risk = buy.levels!.entry - buy.levels!.stop!;
     expect(buy.sizing!.qty).toBe(Math.min(Math.floor(10_000 / risk), Math.floor(200_000 / buy.levels!.entry)));
     expect(buy.sizing!.maxLoss).toBeCloseTo(buy.sizing!.qty * risk, 0);
-    expect(buy.checks.length).toBe(14);
+    expect(buy.checks.length).toBe(11);
     expect(new Set(res.signals.map((s) => s.key)).size).toBe(res.signals.length);
     expect(res.stocks.find((s) => s.symbol === "Z")!.strategies[0].status).toBe("BUY");
     expect(res.exposure.maxOpenPositions).toBe(10);
   });
 
-  it("keeps an alert from 2 candles ago fresh (the strategy's 3-candle window)", () => {
-    const data = reversalMarket(2);
-    const res = runScan(testConfig({ scan: { lookback: 2, holdWindowDays: 60 } }), data, [{ def: def("trend-reversal"), params: mergeParams(def("trend-reversal"), LIQ), capitalShare: 1 }], ["Z"]);
-    const buy = res.signals.find((s) => s.symbol === "Z" && s.type === "BUY")!;
-    expect(buy.barsAgo).toBe(2);
-    expect(buy.fresh).toBe(true);
-    expect(buy.levels!.entryKind).toBe("filled"); // bought at the open after the signal
-    expect(res.signals.filter((s) => s.symbol === "Z" && s.type === "BUY").length).toBe(1);
-    const shorter = runScan(testConfig({ scan: { lookback: 2, holdWindowDays: 60 } }), data, [{ def: def("trend-reversal"), params: mergeParams(def("trend-reversal"), LIQ, { window: 2 }), capitalShare: 1 }], ["Z"]);
-    expect(shorter.signals.find((s) => s.symbol === "Z" && s.type === "BUY")!.fresh).toBe(false);
+  it("keeps yesterday's alert fresh, but not older ones (2 to 10-day trades need fresh signals)", () => {
+    const run = (data: Dataset) => runScan(testConfig({ scan: { lookback: 2, holdWindowDays: 60 } }), data, [{ def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 1 }], ["Z"]);
+    const y = run(dipMarket([1.001])).signals.find((s) => s.symbol === "Z" && s.type === "BUY")!;
+    expect(y.barsAgo).toBe(1);
+    expect(y.fresh).toBe(true);
+    expect(y.levels!.entryKind).toBe("filled"); // bought at the open after the signal
+    const old = run(dipMarket([1.001, 1.001])).signals.find((s) => s.symbol === "Z" && s.type === "BUY");
+    expect(old?.fresh ?? false).toBe(false);
   });
 
   it("keeps a BUY alert when the portfolio limit is full, with a note, so no signal is hidden", () => {
-    const z = reversalMarket().bars.get("Z")!;
+    const z = dipMarket().bars.get("Z")!;
     const data = dataset([z, barsFromCloses("Y", Array.from({ length: z.length }, () => 100), undefined, 0.5)], { index: flatIndex(z.length) });
     const last = data.days.length - 1;
     const filler = { id: "filler", name: "f", summary: "", kind: "swing" as const, rebalance: "daily" as const, defaults: {}, scenarios: [], requires: {}, universes: () => ["selected" as const], usesRegimeFilter: () => false, prepare: () => null, isRebalanceDay: () => true,
       generateSignals: (ctx: StrategyCtx) => (ctx.d === last - 30 ? [{ symbol: "Y", action: "BUY" as const, reason: "r", stop: { level: 1 } }] : []) };
     const cfg = testConfig({ risk: { maxOpenPositions: 1 }, scan: { holdWindowDays: 60 } });
-    const res = runScan(cfg, data, [{ def: filler, params: {}, capitalShare: 0.5 }, { def: def("trend-reversal"), params: mergeParams(def("trend-reversal"), LIQ), capitalShare: 0.5 }], ["Z"]);
-    const x = res.signals.find((s) => s.symbol === "Z" && s.strategyId === "trend-reversal")!;
+    const res = runScan(cfg, data, [{ def: filler, params: {}, capitalShare: 0.5 }, { def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 0.5 }], ["Z"]);
+    const x = res.signals.find((s) => s.symbol === "Z" && s.strategyId === "momentum-swing")!;
     expect(x.type).toBe("BUY");
     expect(x.sizing!.qty).toBeGreaterThan(0);
     expect(x.note).toMatch(/full/);

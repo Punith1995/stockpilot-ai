@@ -5,11 +5,11 @@
 import type { EngineConfig } from "../config.js";
 import type { ParamValue, Params, StrategyDef } from "../strategy.js";
 import { multiFactorMomentum } from "./momentum.js";
-import { trendReversal } from "./trend-reversal.js";
+import { momentumSwing } from "./momentum-swing.js";
 import { emaPullback } from "./ema-pullback.js";
 
-/** The three strategies: 1 multi-factor momentum, 2 trend reversal, 3 EMA trend pullback. */
-export const STRATEGIES: StrategyDef[] = [multiFactorMomentum, trendReversal, emaPullback].map((s) => s as unknown as StrategyDef);
+/** The three strategies: 1 multi-factor momentum, 2 momentum swing, 3 EMA trend pullback. */
+export const STRATEGIES: StrategyDef[] = [multiFactorMomentum, momentumSwing, emaPullback].map((s) => s as unknown as StrategyDef);
 
 export function registerStrategy(def: StrategyDef): void {
   if (STRATEGIES.some((s) => s.id === def.id)) throw new Error(`Strategy ${def.id} is already registered`);

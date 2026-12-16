@@ -633,7 +633,7 @@ const isoDay = (iso: string) => {
 };
 
 /** Strategies an older version of the app had, and the strategy that took their place. */
-const REPLACED_BY: Record<string, StrategyId> = { "trend-breakout": "trend-reversal", "ema-crossover": "trend-reversal" };
+const REPLACED_BY: Record<string, StrategyId> = { "trend-breakout": "momentum-swing", "ema-crossover": "momentum-swing", "trend-reversal": "momentum-swing" };
 
 /**
  * A file from an older version may name strategies that no longer exist (e.g. ema-crossover): leave those

@@ -3,10 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { Leaderboard, RankRow, ScanResponse, Strategy } from "../types";
 
-export const SHORT: Record<string, string> = { "multi-factor-momentum": "MOM", "trend-reversal": "TURN", "ema-pullback": "PULL" };
-export const COLOR: Record<string, string> = { "multi-factor-momentum": "#6E9BF5", "trend-reversal": "#B49CF5", "ema-pullback": "#4FC3D9" };
-export const ORDER = ["multi-factor-momentum", "trend-reversal", "ema-pullback"];
-export const HOLDING: Record<string, string> = { "multi-factor-momentum": "1 to 6 months", "trend-reversal": "3 to 15 trading days", "ema-pullback": "1 week to 3 months" };
+export const SHORT: Record<string, string> = { "multi-factor-momentum": "MOM", "momentum-swing": "MOM-S", "ema-pullback": "PULL" };
+export const COLOR: Record<string, string> = { "multi-factor-momentum": "#6E9BF5", "momentum-swing": "#B49CF5", "ema-pullback": "#4FC3D9" };
+export const ORDER = ["multi-factor-momentum", "momentum-swing", "ema-pullback"];
+export const HOLDING: Record<string, string> = { "multi-factor-momentum": "1 to 6 months", "momentum-swing": "2 to 10 trading days", "ema-pullback": "1 week to 3 months" };
 
 export const useStrategies = () => useQuery({ queryKey: ["strategies"], queryFn: () => api<{ items: Strategy[]; note: string }>("/engine/strategies") });
 

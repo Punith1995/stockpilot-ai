@@ -44,7 +44,7 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
   const symbol = pick?.symbol ?? null;
   const q = useQuery({ queryKey: ["bt-chart", id, symbol], queryFn: () => api<BacktestChart>(`/engine/jobs/${id}/chart/${encodeURIComponent(symbol!)}`), enabled: !!symbol, retry: false, staleTime: Infinity });
   const d = q.data;
-  const portfolio = r.strategies.every((s) => s.id === "multi-factor-momentum");
+  const portfolio = r.strategies.every((s) => s.id === "multi-factor-momentum" || s.id === "momentum-swing");
   const [overlays, setOverlays] = useState<Overlay[]>(portfolio ? PORTFOLIO : SWING);
   const positions = d?.positions ?? [];
   const [sel, setSel] = useState(0);

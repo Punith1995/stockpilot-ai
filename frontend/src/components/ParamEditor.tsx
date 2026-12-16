@@ -12,10 +12,9 @@ const WORDS: Record<string, string> = {
   minTradedValueCr: "Min traded value (₹ cr a day)", w6: "Weight: 6-month momentum", w12: "Weight: 12-month momentum", wRs: "Weight: relative strength", wVolAdj: "Weight: volatility-adjusted",
   wTrend: "Weight: trend strength", wQuality: "Weight: fundamentals", useFundamentals: "Use fundamentals (point-in-time file)", minFundScore: "Min fundamental score (of 7)",
   exitBelowSma50: "Exit on a close below the 50-day SMA", exitOnNegativeMomentum: "Exit when momentum turns negative", trailingStopPct: "Trailing stop % (0 = off)",
-  downLookback: "Earlier downtrend: look back (candles)", downMinDays: "Earlier downtrend: 20 EMA below 50 EMA on at least (candles, 0 = off)", higherLow: "Needs a higher low",
-  breakoutDays: "Breakout above the high of (candles)", firstWithin: "One alert per turn: none in the previous (candles, 0 = off)", maxExtAtr: "Not stretched: max ATR above the 20 EMA (0 = off)",
-  rsMonth: "Stronger than NIFTY 50 over the last month", marketEma: "NIFTY 50 above its EMA (days, 0 = off)", window: "Alert stays fresh (candles, today included)",
-  maxGapAtr: "Skip the buy if the open gaps up more than (× ATR, 0 = off)", exitEma: "Also sell on a close below this EMA (0 = off)", nearPct: "Watch when within % of the trigger",
+  topRank: "Trade the top of the momentum ranking (rank)", keepRank: "Sell when the rank falls below", entry: "Entry", dipRsi: "Dip: RSI(2) at or below",
+  dipDays: "Dip: within the last (candles)", breakoutDays: "Breakout above the high of (candles)", cooldown: "One alert per move: none in the previous (candles, 0 = off)",
+  maxGapAtr: "Skip the buy if the open gaps up more than (× ATR, 0 = off)",
   volMult: "Volume × 20-day average", rsiMin: "RSI minimum", rsiMax: "RSI maximum", stopAtr: "Stop (× ATR)", maxStopPct: "Max stop distance %",
   trailAtr: "Trailing stop after target 1 (× ATR, 0 = off)", leadersOnly: "Only leaders (stronger than NIFTY 50)", maxHoldDays: "Max holding days (0 = none)",
   entryMethod: "Entry method", weeklyEma: "Weekly EMA", ema50RisingDays: "50 EMA rising over (days)", pullbackEma: "Pullback to", tolMode: "Pullback tolerance in", tolAtr: "Tolerance (× ATR)",
@@ -23,7 +22,7 @@ const WORDS: Record<string, string> = {
 };
 const CHOICE_WORDS: Record<string, string> = {
   sma50AboveSma200: "50-day SMA above 200-day", priceAboveBoth: "Price above both SMAs", none: "None", above200: "Close above the 200-day SMA",
-  both: "Crossover and pullback", crossover: "Crossover only", pullback: "Pullback only", ema20: "20 EMA", ema21: "21 EMA", atr: "ATR", pct: "Percent",
+  dipOrBreakout: "Dip or breakout", dip: "Dip that turns up", breakout: "Breakout to a 10-day high", both: "Crossover and pullback", crossover: "Crossover only", pullback: "Pullback only", ema20: "20 EMA", ema21: "21 EMA", atr: "ATR", pct: "Percent",
 };
 export const label = (k: string) => WORDS[k] ?? k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
 
