@@ -8,7 +8,7 @@ import { ema, rollingMax } from "../src/engine/indicators.js";
 import { fundamentalsTable } from "../src/engine/data/reference.js";
 import { mergeParams, STRATEGIES } from "../src/engine/strategies/index.js";
 import { momentumTable } from "../src/engine/strategies/momentum.js";
-import { crossAgo, emaCrossover } from "../src/engine/strategies/ema-crossover.js";
+import { downDayCounts, trendReversal } from "../src/engine/strategies/trend-reversal.js";
 import { emaPullback, lastSwingLow } from "../src/engine/strategies/ema-pullback.js";
 import { weeklySeries, weekday } from "../src/engine/strategies/weekly.js";
 import { runScan } from "../src/engine/scan.js";
@@ -31,20 +31,35 @@ const passed = (checks: { label: string; pass: boolean }[], re: RegExp) => check
 
 const trend = (n: number) => Array.from({ length: n }, (_, i) => 100 * 1.003 ** i * (1 + 0.004 * Math.sin(i / 3)));
 
-/** Uptrend, an 8-day dip, then a rise until the 9 EMA crosses back above the 21 EMA (bar k), on 2× volume; `after` more rising days. */
-function crossoverMarket(after = 0, spread = 0.8, withY = false): Dataset {
+/**
+ * 200 rising candles, a 40-candle downtrend, a bounce and a higher low, then a zig-zag rise. Bar k is the
+ * first candle where the trend-reversal rules all pass (volume switched off to find it); its volume is
+ * `volume` (2× the usual by default). `after` more candles of the same rise follow.
+ */
+function reversalMarket(after = 0, volume = 2000): Dataset {
+  const c = trend(200);
+  for (let i = 0; i < 40; i++) c.push(c[c.length - 1] * 0.993);
+  for (let i = 0; i < 10; i++) c.push(c[c.length - 1] * 1.004);
+  for (let i = 0; i < 6; i++) c.push(c[c.length - 1] * 0.997);
+  for (let i = 0; i < 80; i++) c.push(c[c.length - 1] * (i % 2 ? 0.994 : 1.014));
+  const probe = dataset([barsFromCloses("Z", c, undefined, 0.8)], { index: flatIndex(c.length) });
+  let k = 250;
+  while (!trendReversal.explain!(ctxFor("trend-reversal", probe, { volMult: 0 }, k), "Z")!.entry) k++;
+  const cc = c.slice(0, k + 1 + after);
+  return dataset([barsFromCloses("Z", cc, cc.map((_, i) => (i === k ? volume : 1000)), 0.8)], { index: flatIndex(cc.length) });
+}
+
+/** Uptrend, an 8-day dip, then a rise until the 9 EMA crosses back above the 21 EMA (bar k), on 2× volume. */
+function crossoverMarket(): Dataset {
   const c = trend(300);
   for (let i = 0; i < 8; i++) c.push(c[c.length - 1] * 0.994);
   for (let i = 0; i < 15; i++) c.push(c[c.length - 1] * 1.006);
   const e9 = ema(Float64Array.from(c), 9), e21 = ema(Float64Array.from(c), 21);
   let k = 301;
   while (!(e9[k - 1] <= e21[k - 1] && e9[k] > e21[k])) k++;
-  const cc = c.slice(0, k + 1 + after);
-  const list = [barsFromCloses("Z", cc, cc.map((_, i) => (i === k ? 2000 : 1000)), spread)];
-  if (withY) list.push(barsFromCloses("Y", cc.map(() => 100), undefined, 0.5));
-  return dataset(list, { index: flatIndex(cc.length) });
+  const cc = c.slice(0, k + 1);
+  return dataset([barsFromCloses("Z", cc, cc.map((_, i) => (i === k ? 2000 : 1000)), 0.8)], { index: flatIndex(cc.length) });
 }
-const crossDay = (data: Dataset) => { const z = data.bars.get("Z")!; const e9 = ema(z.c, 9), e21 = ema(z.c, 21); let k = 301; while (!(e9[k - 1] <= e21[k - 1] && e9[k] > e21[k])) k++; return k; };
 
 /** Uptrend, a 4-day pullback to the 20 EMA, then a green reversal candle on 1.8× volume. */
 function pullbackMarket(lastVolume = 1800): Dataset {
@@ -138,111 +153,82 @@ describe("strategy 1: multi-factor momentum", () => {
 
 // ------------------------------------------------------------------ strategy 2
 
-describe("strategy 2: EMA crossover", () => {
-  it("counts candles since the cross, and needs the fast EMA still above", () => {
-    const fast = Float64Array.from([1, 1, 3, 3, 3, 3]), slow = Float64Array.from([2, 2, 2, 2, 2, 2]);
-    expect(crossAgo(fast, slow, 2, 3)).toBe(0);
-    expect(crossAgo(fast, slow, 4, 3)).toBe(2);
-    expect(crossAgo(fast, slow, 5, 3)).toBe(-1); // 3 candles ago: outside the window
-    expect(crossAgo(Float64Array.from([1, 3, 1]), Float64Array.from([2, 2, 2]), 2, 3)).toBe(-1); // crossed back down
+describe("strategy 2: trend reversal", () => {
+  it("counts the candles with the 20 EMA below the 50 EMA over a rolling window", () => {
+    const e20 = Float64Array.from([1, 1, 3, 1, 3, 3]), e50 = Float64Array.from([2, 2, 2, 2, 2, 2]);
+    expect(Array.from(downDayCounts(e20, e50, 3))).toEqual([1, 2, 2, 2, 1, 1]);
   });
 
-  it("alerts when the 9 EMA crosses above the 21 EMA, with a 2 ATR stop, half at 2R and the rest trailing", () => {
-    const ev = emaCrossover.explain!(ctxFor("ema-crossover", crossoverMarket()), "Z")!;
-    expect(ev.entry?.tag).toBe("9/21 cross");
-    expect(ev.entry!.reason).toMatch(/9 EMA crossed above the 21 EMA today/);
-    expect(ev.entry!.stop).toEqual({ atr: expect.any(Number), atrMult: 2 });
-    expect(ev.entry!.target).toEqual({ r: 2, fraction: 0.5, breakeven: true });
-    expect(passed(ev.checks, /Stronger than NIFTY 50/)).toBe(true);
-    expect(passed(ev.checks, /200-day SMA/)).toBe(true);
-    const fixed = emaCrossover.explain!(ctxFor("ema-crossover", crossoverMarket(), { target2R: 3 }), "Z")!;
-    expect(fixed.entry!.target).toEqual({ r: 2, fraction: 0.5, breakeven: true, secondR: 3 });
+  it("buys the first breakout after a downtrend turns up: 1.5 ATR stop, half at 1.5R, the rest at 3R or trailing, out after 15 days", () => {
+    const data = reversalMarket();
+    const ev = trendReversal.explain!(ctxFor("trend-reversal", data), "Z")!;
+    expect(ev.entry).not.toBeNull();
+    for (const re of [/Earlier downtrend/, /Higher low/, /Close above the 50 EMA/, /20 EMA rising/, /9 EMA above the 21 EMA/, /Stronger than NIFTY 50 over the last month/, /NIFTY 50 above its 50-day EMA/, /Breakout/, /Volume/, /RSI/, /First signal/, /Not stretched/]) expect(passed(ev.checks, re)).toBe(true);
+    expect(ev.entry!.tag).toBe("Reversal breakout");
+    expect(ev.entry!.stop!.atrMult).toBe(1.5);
+    expect(ev.entry!.target).toEqual({ r: 1.5, fraction: 0.5, breakeven: true, secondR: 3 });
+    expect(ev.entry!.maxHoldDays).toBe(15);
+    const z = data.bars.get("Z")!;
+    expect(ev.entry!.maxEntryPrice).toBeCloseTo(z.c[z.length - 1] + ev.entry!.stop!.atr!, 6); // no buy after a gap of more than 1 ATR
   });
 
-  it("only takes leaders: a stock weaker than NIFTY 50 gets no alert unless that filter is off", () => {
-    const base = crossoverMarket();
-    const z = base.bars.get("Z")!;
-    const rising = barsFromCloses("NIFTY 50", Array.from({ length: z.length }, (_, i) => 10_000 * 1.006 ** i), undefined, 5);
-    const data = dataset([z], { index: rising });
-    expect(emaCrossover.explain!(ctxFor("ema-crossover", data), "Z")!.entry).toBeNull();
-    expect(emaCrossover.explain!(ctxFor("ema-crossover", data, { leadersOnly: false }), "Z")!.entry).not.toBeNull();
-  });
-
-  it("trails the rest after target 1", () => {
-    const base = crossoverMarket(20);
-    const z = base.bars.get("Z")!;
-    const params = mergeParams(def("ema-crossover"), LIQ);
-    const s = emaCrossover.rules.prepareSymbol(z, params);
-    const i = z.length - 1;
-    const ctx = ctxFor("ema-crossover", base, {}, i);
-    const env = { ctx, b: z, i, symbol: "Z" };
-    expect(emaCrossover.rules.trail!(s, env, { entryDay: z.day[i - 10], target: { done: false } } as never, null)).toBeNull();
-    const hc = Math.max(...Array.from(z.c.slice(i - 10, i + 1)));
-    expect(emaCrossover.rules.trail!(s, env, { entryDay: z.day[i - 10], target: { done: true } } as never, null)).toBeCloseTo(hc - 3 * s.atr[i], 6);
-  });
-
-  it("keeps the cross in view for 3 candles but gives one alert per cross", () => {
-    const data = crossoverMarket(3);
-    const k = crossDay(data);
-    const at = (d: number) => emaCrossover.explain!(ctxFor("ema-crossover", data, {}, d), "Z")!;
-    expect(at(k).entry).not.toBeNull();
-    expect(at(k + 1).entry).toBeNull();
-    expect(at(k + 1).checks[0]).toEqual(expect.objectContaining({ pass: true, label: expect.stringMatching(/1 candle ago/) }));
-    expect(at(k + 2).checks[0].label).toMatch(/2 candles ago/);
-    expect(at(k + 3).checks[0].pass).toBe(false); // outside the 3-candle window
-    const book = new Book(testConfig(), data, [{ def: def("ema-crossover"), params: mergeParams(def("ema-crossover"), LIQ) }], newBookState("x", 1_000_000), { journalLimit: 100, recordSignals: true });
-    book.run(k - 5, data.days.length - 1);
-    expect(book.signals.filter((x) => x.action === "BUY" && x.symbol === "Z").map((x) => x.d)).toEqual([k]);
-  });
-
-  it("alerts when the 20 EMA crosses above the 50 EMA within 3 candles", () => {
-    const c: number[] = [];
-    for (let i = 0; i < 260; i++) c.push(200 * 0.998 ** i);
-    for (let i = 0; i < 80; i++) c.push(c[c.length - 1] * 1.006);
-    const e20 = ema(Float64Array.from(c), 20), e50 = ema(Float64Array.from(c), 50);
-    let k = 261;
-    while (!(e20[k - 1] <= e50[k - 1] && e20[k] > e50[k])) k++;
-    const cc = c.slice(0, k + 2); // the cross was 1 candle ago
-    const data = dataset([barsFromCloses("Z", cc, undefined, 0.5)], { index: flatIndex(cc.length) });
-    const plain = { use9x21: false, trendFilter: "none", leadersOnly: false };
-    const yesterday = emaCrossover.explain!(ctxFor("ema-crossover", data, plain, k), "Z")!;
-    expect(yesterday.entry?.tag).toBe("20/50 cross");
-    const today = emaCrossover.explain!(ctxFor("ema-crossover", data, plain), "Z")!;
-    expect(today.checks[0].label).toMatch(/20 EMA crossed above the 50 EMA 1 candle ago/);
-    expect(today.entry).toBeNull(); // already alerted yesterday
-  });
-
-  it("rejects a cross whose 2 ATR stop is more than 8% away", () => {
-    const ev = emaCrossover.explain!(ctxFor("ema-crossover", crossoverMarket(0, 12)), "Z")!;
+  it("needs an earlier downtrend: a stock that only went up gets no alert unless that rule is off", () => {
+    const c = trend(300);
+    const data = dataset([barsFromCloses("U", c, c.map((_, i) => (i === c.length - 1 ? 3000 : 1000)), 0.8)], { index: flatIndex(c.length) });
+    const ev = trendReversal.explain!(ctxFor("trend-reversal", data), "U")!;
+    expect(passed(ev.checks, /Earlier downtrend/)).toBe(false);
     expect(ev.entry).toBeNull();
-    expect(ev.watch).toMatch(/rejected/);
+    expect(trendReversal.explain!(ctxFor("trend-reversal", data, { downMinDays: 0 }), "U")!.checks.some((x) => /Earlier downtrend/.test(x.label))).toBe(false);
   });
 
-  it("applies the optional filters only when switched on", () => {
-    const data = crossoverMarket();
-    expect(emaCrossover.explain!(ctxFor("ema-crossover", data), "Z")!.checks.length).toBe(5);
-    expect(emaCrossover.explain!(ctxFor("ema-crossover", data, { trendFilter: "none", leadersOnly: false }), "Z")!.checks.length).toBe(3);
-    const strict = emaCrossover.explain!(ctxFor("ema-crossover", data, { volMult: 5 }), "Z")!;
-    expect(strict.entry).toBeNull();
-    expect(emaCrossover.explain!(ctxFor("ema-crossover", data, { trendFilter: "none" }), "Z")!.checks.some((x) => /200-day SMA/.test(x.label))).toBe(false);
+  it("needs volume on the breakout and NIFTY 50 above its 50-day EMA", () => {
+    const quiet = reversalMarket(0, 1000);
+    const q = trendReversal.explain!(ctxFor("trend-reversal", quiet), "Z")!;
+    expect(q.entry).toBeNull();
+    expect(passed(q.checks, /Volume/)).toBe(false);
+    const z = reversalMarket().bars.get("Z")!;
+    const falling = dataset([z], { index: flatIndex(z.length, undefined, false) });
+    const f = trendReversal.explain!(ctxFor("trend-reversal", falling), "Z")!;
+    expect(passed(f.checks, /NIFTY 50 above its 50-day EMA/)).toBe(false);
+    expect(f.entry).toBeNull();
+    expect(passed(trendReversal.explain!(ctxFor("trend-reversal", falling, { marketEma: 0, rsMonth: false }), "Z")!.checks, /Breakout/)).toBe(true);
   });
 
-  it("sells when the same EMA pair crosses back down", () => {
-    const base = crossoverMarket();
-    const z = base.bars.get("Z")!;
-    const closes = [...z.c];
-    for (let i = 0; i < 25; i++) closes.push(closes[closes.length - 1] * 0.993);
-    const b = barsFromCloses("Z", closes, undefined, 0.8);
-    const params = mergeParams(def("ema-crossover"), LIQ);
-    const s = emaCrossover.rules.prepareSymbol(b, params);
-    const e9 = ema(b.c, 9), e21 = ema(b.c, 21);
-    let j = z.length;
-    while (!(e9[j - 1] >= e21[j - 1] && e9[j] < e21[j])) j++;
-    const data = dataset([b], { index: flatIndex(closes.length) });
-    const ctx = ctxFor("ema-crossover", data, {}, j);
-    const pos = (tag: string) => ({ tag }) as never;
-    expect(emaCrossover.rules.exit(s, { ctx, b, i: j, symbol: "Z" }, pos("9/21 cross"), null)?.reason).toBe("9 EMA crossed below the 21 EMA");
-    expect(emaCrossover.rules.exit(s, { ctx, b, i: j, symbol: "Z" }, pos("20/50 cross"), null)).toBeNull();
+  it("gives one alert per turn: later breakouts in the same rise do not alert again", () => {
+    const data = reversalMarket(8);
+    const k = data.days.length - 1 - 8;
+    expect(trendReversal.explain!(ctxFor("trend-reversal", data, {}, k), "Z")!.entry).not.toBeNull();
+    for (let d = k + 1; d < data.days.length; d++) {
+      const ev = trendReversal.explain!(ctxFor("trend-reversal", data, {}, d), "Z")!;
+      expect(ev.entry).toBeNull();
+      expect(ev.watch).toBeNull();
+    }
+    const again = trendReversal.explain!(ctxFor("trend-reversal", data, { firstWithin: 0, volMult: 0 }, k + 2), "Z")!;
+    expect(again.entry).not.toBeNull();
+  });
+
+  it("rejects a breakout whose stop would be too far away", () => {
+    const ev = trendReversal.explain!(ctxFor("trend-reversal", reversalMarket(), { maxStopPct: 0.5 }), "Z")!;
+    expect(ev.entry).toBeNull();
+    expect(ev.watch).toMatch(/^breakout rejected: stop 1.5 atr/);
+  });
+
+  it("trails the rest after target 1, and can sell on a close below a chosen EMA", () => {
+    const data = reversalMarket(6);
+    const z = data.bars.get("Z")!;
+    const i = z.length - 1;
+    const params = mergeParams(def("trend-reversal"), LIQ, { exitEma: 9 });
+    const s = trendReversal.rules.prepareSymbol(z, params);
+    const ctx = ctxFor("trend-reversal", data, { exitEma: 9 }, i);
+    const env = { ctx, b: z, i, symbol: "Z" };
+    expect(trendReversal.rules.trail!(s, env, { entryDay: z.day[i - 5], target: { done: false } } as never, null)).toBeNull();
+    const hc = Math.max(...Array.from(z.c.slice(i - 5, i + 1)));
+    expect(trendReversal.rules.trail!(s, env, { entryDay: z.day[i - 5], target: { done: true } } as never, null)).toBeCloseTo(hc - 2 * s.atr[i], 6);
+    const e9 = ema(z.c, 9);
+    const below = z.c[i] < e9[i];
+    expect(trendReversal.rules.exit(s, env, {} as never, null)?.reason ?? null).toBe(below ? "closed below the 9 EMA" : null);
+    const off = trendReversal.rules.prepareSymbol(z, mergeParams(def("trend-reversal"), LIQ));
+    expect(trendReversal.rules.exit(off, { ...env, ctx: ctxFor("trend-reversal", data, {}, i) }, {} as never, null)).toBeNull();
   });
 });
 
@@ -315,42 +301,44 @@ describe("execution rules", () => {
 
 describe("daily scan", () => {
   it("gives a fresh BUY with levels, a risk-based quantity and the conditions behind it", () => {
-    const data = crossoverMarket();
+    const data = reversalMarket();
     const cfg = testConfig({ scan: { lookback: 2, holdWindowDays: 60 } });
-    const res = runScan(cfg, data, [{ def: def("ema-crossover"), params: mergeParams(def("ema-crossover"), LIQ), capitalShare: 1 }], ["Z"]);
+    const res = runScan(cfg, data, [{ def: def("trend-reversal"), params: mergeParams(def("trend-reversal"), LIQ), capitalShare: 1 }], ["Z"]);
     const buy = res.signals.find((s) => s.symbol === "Z" && s.type === "BUY")!;
     expect(buy.fresh).toBe(true);
     expect(buy.barsAgo).toBe(0);
     expect(buy.levels!.targetsKind).toBe("strategy");
-    expect(buy.levels!.rewardRisk).toBe(2);
+    expect(buy.levels!.rewardRisk).toBe(1.5);
     const risk = buy.levels!.entry - buy.levels!.stop!;
     expect(buy.sizing!.qty).toBe(Math.min(Math.floor(10_000 / risk), Math.floor(200_000 / buy.levels!.entry)));
     expect(buy.sizing!.maxLoss).toBeCloseTo(buy.sizing!.qty * risk, 0);
-    expect(buy.checks.length).toBe(5);
+    expect(buy.checks.length).toBe(14);
     expect(new Set(res.signals.map((s) => s.key)).size).toBe(res.signals.length);
     expect(res.stocks.find((s) => s.symbol === "Z")!.strategies[0].status).toBe("BUY");
     expect(res.exposure.maxOpenPositions).toBe(10);
   });
 
-  it("keeps a cross from 2 candles ago as a fresh alert (the strategy's 3-candle window)", () => {
-    const data = crossoverMarket(2);
-    const res = runScan(testConfig({ scan: { lookback: 2, holdWindowDays: 60 } }), data, [{ def: def("ema-crossover"), params: mergeParams(def("ema-crossover"), LIQ), capitalShare: 1 }], ["Z"]);
+  it("keeps an alert from 2 candles ago fresh (the strategy's 3-candle window)", () => {
+    const data = reversalMarket(2);
+    const res = runScan(testConfig({ scan: { lookback: 2, holdWindowDays: 60 } }), data, [{ def: def("trend-reversal"), params: mergeParams(def("trend-reversal"), LIQ), capitalShare: 1 }], ["Z"]);
     const buy = res.signals.find((s) => s.symbol === "Z" && s.type === "BUY")!;
     expect(buy.barsAgo).toBe(2);
     expect(buy.fresh).toBe(true);
-    expect(buy.levels!.entryKind).toBe("filled"); // bought at the open after the cross
-    const shorter = runScan(testConfig({ scan: { lookback: 2, holdWindowDays: 60 } }), data, [{ def: def("ema-crossover"), params: mergeParams(def("ema-crossover"), LIQ, { window9x21: 2, use20x50: false }), capitalShare: 1 }], ["Z"]);
+    expect(buy.levels!.entryKind).toBe("filled"); // bought at the open after the signal
+    expect(res.signals.filter((s) => s.symbol === "Z" && s.type === "BUY").length).toBe(1);
+    const shorter = runScan(testConfig({ scan: { lookback: 2, holdWindowDays: 60 } }), data, [{ def: def("trend-reversal"), params: mergeParams(def("trend-reversal"), LIQ, { window: 2 }), capitalShare: 1 }], ["Z"]);
     expect(shorter.signals.find((s) => s.symbol === "Z" && s.type === "BUY")!.fresh).toBe(false);
   });
 
   it("keeps a BUY alert when the portfolio limit is full, with a note, so no signal is hidden", () => {
-    const data = crossoverMarket(0, 0.8, true);
+    const z = reversalMarket().bars.get("Z")!;
+    const data = dataset([z, barsFromCloses("Y", Array.from({ length: z.length }, () => 100), undefined, 0.5)], { index: flatIndex(z.length) });
     const last = data.days.length - 1;
     const filler = { id: "filler", name: "f", summary: "", kind: "swing" as const, rebalance: "daily" as const, defaults: {}, scenarios: [], requires: {}, universes: () => ["selected" as const], usesRegimeFilter: () => false, prepare: () => null, isRebalanceDay: () => true,
       generateSignals: (ctx: StrategyCtx) => (ctx.d === last - 30 ? [{ symbol: "Y", action: "BUY" as const, reason: "r", stop: { level: 1 } }] : []) };
     const cfg = testConfig({ risk: { maxOpenPositions: 1 }, scan: { holdWindowDays: 60 } });
-    const res = runScan(cfg, data, [{ def: filler, params: {}, capitalShare: 0.5 }, { def: def("ema-crossover"), params: mergeParams(def("ema-crossover"), LIQ), capitalShare: 0.5 }], ["Z"]);
-    const x = res.signals.find((s) => s.symbol === "Z" && s.strategyId === "ema-crossover")!;
+    const res = runScan(cfg, data, [{ def: filler, params: {}, capitalShare: 0.5 }, { def: def("trend-reversal"), params: mergeParams(def("trend-reversal"), LIQ), capitalShare: 0.5 }], ["Z"]);
+    const x = res.signals.find((s) => s.symbol === "Z" && s.strategyId === "trend-reversal")!;
     expect(x.type).toBe("BUY");
     expect(x.sizing!.qty).toBeGreaterThan(0);
     expect(x.note).toMatch(/full/);

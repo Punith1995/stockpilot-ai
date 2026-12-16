@@ -63,7 +63,7 @@ export const engineConfigSchema = z.object({
   universes: z.object({ large: z.boolean().default(true), mid: z.boolean().default(true), small: z.boolean().default(true) }).default({}),
   strategyControl: z.object({
     "multi-factor-momentum": control(50),
-    "ema-crossover": control(25),
+    "trend-reversal": control(25),
     "ema-pullback": control(25),
   }).default({}),
   ranking: z.object({
@@ -78,7 +78,7 @@ export type EngineConfig = z.infer<typeof engineConfigSchema>;
 export type CostConfig = EngineConfig["costs"];
 export type RiskConfig = EngineConfig["risk"];
 export type StrategyId = keyof EngineConfig["strategyControl"];
-export const STRATEGY_IDS: StrategyId[] = ["multi-factor-momentum", "ema-crossover", "ema-pullback"];
+export const STRATEGY_IDS: StrategyId[] = ["multi-factor-momentum", "trend-reversal", "ema-pullback"];
 
 export const CONFIG_URL = new URL("../../config/engine.json", import.meta.url);
 
@@ -126,7 +126,7 @@ export const settingsPatchSchema = z.object({
     ipftPerCrore: n(0, 100), stampBuyPct: n(0, 1), gstPct: n(0, 50), dpPerSell: n(0, 100), slippageBps: n(0, 200),
   }).partial().strict(),
   universes: z.object({ large: z.boolean(), mid: z.boolean(), small: z.boolean() }).partial().strict(),
-  strategyControl: z.object({ "multi-factor-momentum": ctlPatch, "ema-crossover": ctlPatch, "ema-pullback": ctlPatch }).partial().strict(),
+  strategyControl: z.object({ "multi-factor-momentum": ctlPatch, "trend-reversal": ctlPatch, "ema-pullback": ctlPatch }).partial().strict(),
   backtest: z.object({ riskFreePct: n(0, 20) }).partial().strict(),
 }).partial().strict();
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;

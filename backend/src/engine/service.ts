@@ -579,12 +579,30 @@ const isoDay = (iso: string) => {
   return Math.floor(ms / 86_400_000);
 };
 
-/** A file from an older version may name strategies that no longer exist (e.g. trend-breakout): leave those out. */
-function withoutRetiredStrategies(settings: unknown): unknown {
+/** Strategies an older version of the app had, and the strategy that took their place. */
+const REPLACED_BY: Record<string, StrategyId> = { "trend-breakout": "trend-reversal", "ema-crossover": "trend-reversal" };
+
+/**
+ * A file from an older version may name strategies that no longer exist (e.g. ema-crossover): leave those
+ * out, and give their share of capital to the strategy that replaced them, switched on, within 100% in all.
+ */
+export function withoutRetiredStrategies(settings: unknown): unknown {
   if (!settings || typeof settings !== "object") return settings;
   const s = settings as { strategyControl?: Record<string, unknown> };
   if (!s.strategyControl || typeof s.strategyControl !== "object") return settings;
-  const known = Object.fromEntries(Object.entries(s.strategyControl).filter(([id]) => (STRATEGY_IDS as string[]).includes(id)));
+  const entries = Object.entries(s.strategyControl);
+  const known: Record<string, unknown> = Object.fromEntries(entries.filter(([id]) => (STRATEGY_IDS as string[]).includes(id)));
+  for (const [id, ctl] of entries) {
+    const to = REPLACED_BY[id];
+    if (!to || to in known || !ctl || typeof ctl !== "object") continue;
+    const pct = (ctl as { capitalPct?: unknown }).capitalPct;
+    if (typeof pct !== "number") continue;
+    const others = Object.values(known).reduce<number>((sum, c) => {
+      const x = c as { enabled?: unknown; capitalPct?: unknown } | null;
+      return sum + (x && x.enabled !== false && typeof x.capitalPct === "number" ? x.capitalPct : 0);
+    }, 0);
+    known[to] = { enabled: true, capitalPct: Math.max(0, Math.min(pct, 100 - others)) };
+  }
   return { ...s, strategyControl: known };
 }
 
