@@ -60,7 +60,7 @@ value and returns.
 ## Pages
 | Page | What it shows |
 |---|---|
-| Dashboard | Market status, Kite status, every fresh buy alert (entry, stop, target, quantity) and sell alert, open trades from the alerts with today's stop, the three strategies, top-ranked stocks, the portfolio within your limits and its sector exposure |
+| Dashboard | Market status, Kite status, the scan time, live prices from Kite for the scanned stocks (refreshed every minute only while the market is open, or on **Refresh prices**), every fresh buy alert (entry, stop, target, quantity) with a live check against its levels (can buy, above the buy level, below the stop, or past a target) and sell alert, open trades from the alerts with today's stop and live price, the three strategies, top-ranked stocks, the portfolio within your limits and its sector exposure |
 | Signals | All, buy, exit and watch signals with filters for strategy, stock list, date and symbol, sorting by score or relative strength, the reasons behind each signal, CSV export, browser notifications |
 | Charts | Stock search by symbol or company name with suggestions; zoom and move buttons (the indicator panels follow); daily or weekly candles, volume, EMA 9/20/21/50, SMA 9/21/20/50/150/200, RSI, MACD, ADX, ATR (each strategy's own indicators by default), buy and exit markers, entry, stop and target lines |
 | Backtest | Price history, comparison and ranking, and a backtest form: strategy (or all three together), stock lists or chosen stocks, capital, period, settings. A trade chart for every traded stock: candles with a green arrow on each buy and a red arrow on each sell (partial sells too), the buy, stop and target lines of the chosen trade, zoom and move buttons, pinch to zoom, and next and previous trade |

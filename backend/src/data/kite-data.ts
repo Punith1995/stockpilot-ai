@@ -71,6 +71,16 @@ export class KiteData {
     });
   }
 
+  /** Last price and previous close for NSE stocks, keyed by symbol. Keys Kite does not return are left out. */
+  async liveQuotes(symbols: string[]): Promise<Record<string, { last: number; prevClose: number }>> {
+    if (!symbols.length) return {};
+    const keys = symbols.map((s) => `NSE:${s}`);
+    const q = await this.call((k, t) => this.hist.fetchQuotes(k, t, keys));
+    const out: Record<string, { last: number; prevClose: number }> = {};
+    for (const s of symbols) { const v = q[`NSE:${s}`]; if (v) out[s] = v; }
+    return out;
+  }
+
   /** Connection checks shown in Settings. */
   async diagnose(): Promise<{ name: string; ok: boolean; detail: string; ms: number }[]> {
     const checks: { name: string; ok: boolean; detail: string; ms: number }[] = [];
