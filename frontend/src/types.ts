@@ -131,6 +131,16 @@ export interface ScanResult {
   ranking: MomentumRow[]; rankingTotal: number; stocks: StockRow[];
   skipped: { strategyId: string; strategyName: string; why: string }[]; warnings: string[];
 }
+/** A live check of one buy alert or open alert trade against its levels from the scan. */
+export type LiveAlert = "AT_BUY" | "ABOVE_BUY" | "STOP_HIT" | "TARGET_1" | "TARGET_2";
+export interface LivePrice { last: number; prevClose: number; changePct: number }
+export interface LiveAlertRow { key: string; symbol: string; kind: "BUY" | "POSITION"; last: number; changePct: number; alert: LiveAlert | null }
+export interface LiveBoard {
+  asOf: string; scannedAt: string | null; marketOpen: boolean; note: string | null;
+  prices: Record<string, LivePrice>;
+  /** Keyed by the signal's key for buy alerts, and by "pos:strategy|symbol" for open alert trades. */
+  alerts: Record<string, LiveAlertRow>;
+}
 export interface ScanResponse {
   job: ScanJob | null; result: ScanResult | null; note: string;
   /** Set when the server had no scan (it restarted) and this is the browser's saved copy, from this time. */

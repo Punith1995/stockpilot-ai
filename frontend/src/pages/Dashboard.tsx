@@ -5,7 +5,8 @@ import { HOLDING, ORDER, rankOf, SHORT, STATUS_TEXT, StrategyDot, useLeaderboard
 import { AdminNote } from "../components/AdminNote";
 import { ScanControl } from "../components/ScanControl";
 import { Chip, Empty, PageTitle, Panel, fmt, tone } from "../components/ui";
-import type { BrokerStatus, Regime, ScanResult, SettingsResponse, Signal } from "../types";
+import { liveText, useLive } from "../lib/live";
+import type { BrokerStatus, LiveAlertRow, LiveBoard, Regime, ScanResult, SettingsResponse, Signal } from "../types";
 
 export function Dashboard() {
   const scan = useScan();
@@ -13,6 +14,8 @@ export function Dashboard() {
   const broker = useQuery({ queryKey: ["broker-status"], queryFn: () => api<BrokerStatus>("/broker/status") });
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingsResponse>("/engine/settings") });
   const board = useLeaderboard().data?.board ?? null;
+  const live = useLive();
+  const liveBoard = live.data ?? null;
   const fresh = res?.signals.filter((s) => s.fresh) ?? [];
   const count = (t: string) => fresh.filter((s) => s.type === t).length;
   const buys = fresh.filter((s) => s.type === "BUY").sort((a, b) => a.barsAgo - b.barsAgo || ORDER.indexOf(a.strategyId) - ORDER.indexOf(b.strategyId));
@@ -21,7 +24,7 @@ export function Dashboard() {
   return (
     <div>
       <PageTitle title="Dashboard">
-        {res ? <>Signals from the close of {fmt.date(res.lastDate)}. Buy at the next open with the stop and targets shown; place trades in your broker app.</> : "Log in to Kite, then scan after the market closes to see today's alerts from the three strategies."}
+        {res ? <>Scanned {fmt.when(res.finishedAt)} IST, with signals from the close of {fmt.date(res.lastDate)}. Buy at the next open with the stop and targets shown; place trades in your broker app.</> : "Log in to Kite, then scan to see alerts from the three strategies."}
       </PageTitle>
       <AdminNote />
 
@@ -46,12 +49,17 @@ export function Dashboard() {
         <Stat label="Risk per trade" value={settings.data ? `${settings.data.settings.risk.riskPerTradePct}%` : "—"} />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <AlertList kind="BUY" list={buys} res={res} watch={count("WATCH")} />
-        <AlertList kind="EXIT" list={sells} res={res} watch={0} />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted">
+        <span>{liveBoard ? (liveBoard.marketOpen ? "Market open: live prices update every minute." : "Market closed: prices are the last traded price.") : live.error ? `Live prices unavailable: ${(live.error as Error).message}` : "Live prices load after a scan."}</span>
+        <button type="button" onClick={() => void live.refetch()} disabled={!res || live.isFetching} className="rounded-md border border-line px-3 py-1.5 text-gold hover:border-gold disabled:opacity-50">{live.isFetching ? "Updating…" : "Refresh prices"}</button>
       </div>
 
-      <div className="mt-4"><AlertTrades res={res} /></div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <AlertList kind="BUY" list={buys} res={res} watch={count("WATCH")} live={liveBoard} />
+        <AlertList kind="EXIT" list={sells} res={res} watch={0} live={liveBoard} />
+      </div>
+
+      <div className="mt-4"><AlertTrades res={res} live={liveBoard} /></div>
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <StrategyOverview res={res} />
         <TopRanked res={res} />
@@ -66,7 +74,7 @@ export function Dashboard() {
 const when = (s: Signal) => (s.barsAgo === 0 ? "Today" : s.barsAgo === 1 ? "Yesterday" : fmt.date(s.date));
 
 /** Every fresh buy or sell alert, one line each, newest first. */
-function AlertList({ kind, list, res, watch }: { kind: "BUY" | "EXIT"; list: Signal[]; res: ScanResult | null; watch: number }) {
+function AlertList({ kind, list, res, watch, live }: { kind: "BUY" | "EXIT"; list: Signal[]; res: ScanResult | null; watch: number; live: LiveBoard | null }) {
   const buy = kind === "BUY";
   return (
     <Panel title={buy ? "Buy alerts" : "Sell alerts"} aside={res && <Link to={`/signals?type=${kind}`} className="text-gold underline">Details</Link>}>
@@ -96,6 +104,7 @@ function AlertList({ kind, list, res, watch }: { kind: "BUY" | "EXIT"; list: Sig
                   <p className="text-muted">{s.reason.charAt(0).toUpperCase() + s.reason.slice(1)}.</p>
                 </div>
               )}
+              {buy && live?.alerts[s.key] && <LiveLine row={live.alerts[s.key]} marketOpen={live.marketOpen} />}
               {buy && s.note && <p className="mt-1 text-[11px] text-gold">{s.note}</p>}
             </li>
           ))}
@@ -105,8 +114,23 @@ function AlertList({ kind, list, res, watch }: { kind: "BUY" | "EXIT"; list: Sig
   );
 }
 
-/** Trades the alerts opened and that are still running, with today's stop. */
-function AlertTrades({ res }: { res: ScanResult | null }) {
+const TEXT = { up: "text-up", down: "text-down", gold: "text-gold" } as const;
+
+/** The live price of a buy alert or open trade, and what it means against the scan's levels. */
+function LiveLine({ row, marketOpen }: { row: LiveAlertRow; marketOpen: boolean }) {
+  const t = row.alert ? liveText(row.alert, row.kind) : null;
+  return (
+    <p className="mt-1.5 text-xs">
+      <span className="tnum font-semibold">₹{fmt.inr(row.last)}</span>{" "}
+      <span className={`tnum ${tone(row.changePct)}`}>{fmt.pct(row.changePct)}</span>{" "}
+      <span className="text-dim">{marketOpen ? "live" : "last price"}</span>
+      {t && <span className={`ml-2 font-semibold ${TEXT[t.tone]}`}>{t.text}</span>}
+    </p>
+  );
+}
+
+/** Trades the alerts opened and that are still running, with today's stop and live price. */
+function AlertTrades({ res, live }: { res: ScanResult | null; live: LiveBoard | null }) {
   const rows = [...(res?.positions ?? [])].sort((a, b) => b.entryDate.localeCompare(a.entryDate));
   return (
     <Panel title="Open trades from alerts" aside={res && `${rows.length} open`}>
@@ -114,7 +138,7 @@ function AlertTrades({ res }: { res: ScanResult | null }) {
       {!res ? <Empty>No scan yet.</Empty> : !rows.length ? <Empty>No open trades.</Empty> : (
         <div className="-mx-4 overflow-x-auto sm:-mx-5">
           <table className="narrow tnum w-full min-w-[680px] text-sm">
-            <thead className="text-left text-xs text-muted"><tr>{["Stock", "Strategy", "Bought", "Entry", "Close", "Gain", "Stop now", "Target"].map((h) => <th key={h} className="px-3 pb-2 font-medium first:pl-4 sm:first:pl-5">{h}</th>)}</tr></thead>
+            <thead className="text-left text-xs text-muted"><tr>{["Stock", "Strategy", "Bought", "Entry", "Close", "Live", "Gain", "Stop now", "Target"].map((h) => <th key={h} className="px-3 pb-2 font-medium first:pl-4 sm:first:pl-5">{h}</th>)}</tr></thead>
             <tbody>{rows.map((p) => (
               <tr key={`${p.strategyId}-${p.symbol}`} className="border-t border-line">
                 <td className="py-2 pl-4 pr-3 font-semibold sm:pl-5"><Link to={`/charts?symbol=${p.symbol}&strategy=${p.strategyId}`} className="hover:text-gold">{p.symbol}</Link></td>
@@ -122,6 +146,10 @@ function AlertTrades({ res }: { res: ScanResult | null }) {
                 <td className="whitespace-nowrap px-3 py-2 text-muted">{fmt.date(p.entryDate)}, {p.daysHeld}d</td>
                 <td className="px-3 py-2">{fmt.inr(p.entry)}</td>
                 <td className="px-3 py-2">{fmt.inr(p.close)}</td>
+                <td className="px-3 py-2">
+                  {live?.prices[p.symbol] ? <span className="font-semibold">{fmt.inr(live.prices[p.symbol].last)}</span> : <span className="text-muted">—</span>}
+                  {live?.alerts[`pos:${p.strategyId}|${p.symbol}`]?.alert && <span className={`mt-0.5 block text-[11px] font-semibold ${TEXT[liveText(live.alerts[`pos:${p.strategyId}|${p.symbol}`].alert!, "POSITION").tone]}`}>{liveText(live.alerts[`pos:${p.strategyId}|${p.symbol}`].alert!, "POSITION").text}</span>}
+                </td>
                 <td className={`px-3 py-2 font-semibold ${tone(p.pnlPct)}`}>{fmt.pct(p.pnlPct, 1)}</td>
                 <td className="px-3 py-2 text-down">{fmt.inr(p.stop)}</td>
                 <td className="px-3 py-2 text-up">{p.target1 != null ? fmt.inr(p.target1) : <span className="text-muted">Trailing</span>}</td>

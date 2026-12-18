@@ -29,7 +29,7 @@ export function createApp(env: Env) {
   app.use("/api", rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: true, legacyHeaders: false }));
   app.get("/health", (_req, res) => res.json({ ok: true, uptimeSec: Math.round(process.uptime()) }));
   app.use("/api/v1", createCoreRouter({ env, kite, kiteData, lists }));
-  app.use("/api/v1", createEngineRouter({ env, engine }));
+  app.use("/api/v1", createEngineRouter({ env, engine, kiteData }));
   app.use((_req, res) => res.status(404).json({ error: { code: "NOT_FOUND", message: "No such endpoint" } }));
   app.use(errorHandler);
   return { app, kite, kiteData, lists, engine };

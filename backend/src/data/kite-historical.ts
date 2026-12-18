@@ -167,20 +167,30 @@ export class KiteHistorical {
     return { candles: [...byTime.values()].sort((a, b) => a.time - b.time), skipped, requests: windows.length };
   }
 
+  /** Kite's quote endpoints allow about 1 request per second, and up to 1000 instruments per request on /quote/ohlc. */
+  private quoteLimiter = new RateLimiter(1100);
+  static readonly QUOTE_BATCH = 1000;
+
   /**
-   * Live quotes via Kite's full quote endpoint. UNVERIFIED: endpoint shape and field names
-   * (data[key].last_price, data[key].ohlc.close) are from memory of the public docs.
+   * Last traded price and previous close for each key (e.g. "NSE:RELIANCE"), from Kite's OHLC quote endpoint.
+   * Field names (data[key].last_price, data[key].ohlc.close) are as published in Kite's docs; they could not be
+   * checked against the live API from the build sandbox, so verify them with the first live check during market hours.
+   * Keys Kite does not return are left out of the result.
    */
   async fetchQuotes(apiKey: string, accessToken: string, keys: string[]): Promise<Record<string, { last: number; prevClose: number }>> {
-    const qs = keys.map((k) => `i=${encodeURIComponent(k)}`).join("&");
-    const res = await fetch(`https://api.kite.trade/quote?${qs}`, { headers: { "X-Kite-Version": "3", Authorization: `token ${apiKey}:${accessToken}` }, signal: AbortSignal.timeout(10_000) });
-    if (res.status === 403) throw Object.assign(new Error("Kite session expired"), { code: "SESSION_EXPIRED" });
-    if (!res.ok) throw new Error(`Quote request failed (${res.status})`);
-    const json = (await res.json()) as { data?: Record<string, { last_price?: number; ohlc?: { close?: number } }> };
     const out: Record<string, { last: number; prevClose: number }> = {};
-    for (const k of keys) {
-      const q = json.data?.[k];
-      if (q && Number.isFinite(q.last_price) && Number.isFinite(q.ohlc?.close)) out[k] = { last: q.last_price!, prevClose: q.ohlc!.close! };
+    for (let i = 0; i < keys.length; i += KiteHistorical.QUOTE_BATCH) {
+      const batch = keys.slice(i, i + KiteHistorical.QUOTE_BATCH);
+      await this.quoteLimiter.wait();
+      const qs = batch.map((k) => `i=${encodeURIComponent(k)}`).join("&");
+      const res = await fetch(`https://api.kite.trade/quote/ohlc?${qs}`, { headers: { "X-Kite-Version": "3", Authorization: `token ${apiKey}:${accessToken}` }, signal: AbortSignal.timeout(10_000) });
+      if (res.status === 403) throw Object.assign(new Error("Kite session expired"), { code: "SESSION_EXPIRED" });
+      if (!res.ok) throw new Error(`Quote request failed (${res.status})`);
+      const json = (await res.json()) as { data?: Record<string, { last_price?: number; ohlc?: { close?: number } }> };
+      for (const k of batch) {
+        const q = json.data?.[k];
+        if (q && Number.isFinite(q.last_price) && Number.isFinite(q.ohlc?.close)) out[k] = { last: q.last_price!, prevClose: q.ohlc!.close! };
+      }
     }
     return out;
   }

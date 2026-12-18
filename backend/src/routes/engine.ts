@@ -15,6 +15,9 @@ import { dayToIso } from "../engine/data/bars.js";
 import type { StrategyId } from "../engine/config.js";
 import type { ScanSignal } from "../engine/scan.js";
 import { AppError } from "../utils/errors.js";
+import { marketOpen } from "./core.js";
+import type { KiteData } from "../data/kite-data.js";
+import { buildLiveAlerts, livePrice, type LivePrice, type LiveAlertRow } from "../engine/live.js";
 
 const idParam = z.string().regex(/^[a-z0-9-]{1,40}$/);
 const symbolParam = z.string().regex(/^[A-Z0-9&-]{1,20}$/);
@@ -28,7 +31,7 @@ const csvCell = (v: unknown) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }): Router {
+export function createEngineRouter({ env, engine, kiteData }: { env: Env; engine: Engine; kiteData: KiteData }): Router {
   const r = Router();
   const admin = requireAdmin(env.ADMIN_TOKEN);
   const csvText = express.text({ type: ["text/*", "application/csv", "application/octet-stream"], limit: "8mb" });
@@ -139,6 +142,24 @@ export function createEngineRouter({ env, engine }: { env: Env; engine: Engine }
   });
 
   /** Every signal of the last scan (the replay window), as CSV. */
+  /**
+   * Live prices for every stock in the last scan, and the buy alerts and open alert trades checked against their
+   * levels from the scan. Manual: the page asks for it, and it asks again only while the market is open.
+   */
+  r.get("/engine/live", async (_req, res, next) => {
+    const open = marketOpen();
+    const base = { asOf: new Date().toISOString(), scannedAt: engine.scan?.finishedAt ?? null, marketOpen: open };
+    const scan = engine.scan;
+    if (!scan) return res.json({ ...base, note: "Run a scan first.", prices: {} as Record<string, LivePrice>, alerts: {} as Record<string, LiveAlertRow> });
+    try {
+      const symbols = [...new Set([...scan.stocks.map((x) => x.symbol), ...scan.signals.map((x) => x.symbol), ...scan.positions.map((x) => x.symbol)])];
+      const quotes = await kiteData.liveQuotes(symbols);
+      const prices = Object.fromEntries(Object.entries(quotes).map(([sym, q]) => [sym, livePrice(q)]));
+      const alerts = buildLiveAlerts(scan.signals, scan.positions, quotes);
+      res.json({ ...base, note: open ? null : "The market is closed, so these are the last traded prices.", prices, alerts });
+    } catch (e) { next(e); }
+  });
+
   r.get("/engine/signals.csv", (_req, res, next) => {
     try {
       const s = engine.scan;
