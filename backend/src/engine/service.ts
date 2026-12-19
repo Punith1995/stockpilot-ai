@@ -10,6 +10,7 @@ import {
   buildUniverse, parseConstituentsHistory, parseFundamentals, readDataFile,
   type DataFileKind, type MembershipRow,
 } from "./data/reference.js";
+import { parsePriceCsv, priceCsvBlocks } from "./data/price-csv.js";
 import { HistoryStore, type HistorySource } from "./data/history.js";
 import { buildDataset } from "./data/dataset.js";
 import { barsFromCandles, barsToCandles, dayToIso, istDay } from "./data/bars.js";
@@ -234,6 +235,25 @@ export class Engine {
 
   private requireLists(): void {
     if (this.lists.symbolsFor(GROUPS).length === 0) throw new AppError(409, "LISTS_NOT_LOADED", "The NSE stock lists are not loaded yet. Download them in Settings.");
+  }
+
+  /** The loaded daily prices as CSV chunks (see price-csv.ts). Throws if nothing is loaded. */
+  priceExport(only?: string[]): Generator<string> {
+    if (!this.history.size && !this.history.index) throw new AppError(409, "NO_HISTORY", "Load or upload price history first.");
+    return priceCsvBlocks(this.history.bars(), this.history.index, this.current.data.indexName, only?.length ? new Set(only) : undefined);
+  }
+
+  /**
+   * Adds the prices in an uploaded CSV to the loaded history, replacing the same stock's days that the file has.
+   * Kept until the server restarts, like the other uploads. Does not run a scan: scan again to use the new prices.
+   */
+  importPrices(text: string) {
+    const r = parsePriceCsv(text, this.current.data.indexName);
+    if (!r.rows) throw new AppError(400, "BAD_FILE", r.errors[0] ?? "No price rows found.");
+    for (const [sym, b] of r.stocks) this.history.put(sym, b);
+    if (r.index) this.history.setIndex(r.index);
+    this.history.updatedAt = new Date().toISOString();
+    return { stocks: r.stocks.size, rows: r.rows, skipped: r.skipped, errors: r.errors, index: Boolean(r.index), status: this.dataStatus() };
   }
 
   loadHistory(years = this.current.data.historyYears) {

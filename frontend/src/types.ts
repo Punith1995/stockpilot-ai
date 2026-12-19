@@ -141,6 +141,8 @@ export interface LiveBoard {
   /** Keyed by the signal's key for buy alerts, and by "pos:strategy|symbol" for open alert trades. */
   alerts: Record<string, LiveAlertRow>;
 }
+/** What the server took from an uploaded price CSV. */
+export interface PriceImportResult { stocks: number; rows: number; skipped: number; errors: string[]; index: boolean }
 export interface ScanResponse {
   job: ScanJob | null; result: ScanResult | null; note: string;
   /** Set when the server had no scan (it restarted) and this is the browser's saved copy, from this time. */
