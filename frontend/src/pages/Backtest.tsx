@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, apiUrl } from "../lib/api";
+import { api, apiText, apiUrl } from "../lib/api";
 import { ORDER, STATUS_TEXT, StrategyDot, useLeaderboard, useStrategies } from "../lib/strategies";
 import { AdminNote, ErrorLine, useAdminToken } from "../components/AdminNote";
 import { ParamEditor } from "../components/ParamEditor";
@@ -10,7 +10,7 @@ import { SymbolSearch } from "../components/SymbolSearch";
 import { rememberSettings } from "../lib/settings-sync";
 import { Icon } from "../components/Icon";
 import { TradeChart } from "../components/TradeChart";
-import type { BacktestView, Benchmark, DataStatus, Group, Job, Leaderboard, Metrics, PeriodReturn, SettingsResponse } from "../types";
+import type { BacktestView, Benchmark, DataStatus, Group, Job, Leaderboard, Metrics, PeriodReturn, PriceImportResult, SettingsResponse } from "../types";
 
 const YEARS = 11;
 const GROUPS: { id: Group; name: string }[] = [{ id: "large", name: "NIFTY 100" }, { id: "mid", name: "Midcap 150" }, { id: "small", name: "Smallcap 250" }];
@@ -41,7 +41,10 @@ function History() {
   const q = useQuery({ queryKey: ["data"], queryFn: () => api<DataStatus>("/engine/data"), refetchInterval: (s) => (s.state.data?.job?.status === "running" ? 3000 : false) });
   const load = useMutation({ mutationFn: () => api("/engine/data/load", { body: { years: YEARS }, adminToken: token }), onSuccess: () => qc.invalidateQueries({ queryKey: ["data"] }) });
   const stop = useMutation({ mutationFn: () => api("/engine/data/stop", { body: {}, adminToken: token }), onSuccess: () => qc.invalidateQueries({ queryKey: ["data"] }) });
+  const upload = useMutation({ mutationFn: async (file: File) => apiText<PriceImportResult>("/engine/data/prices", await file.text(), token), onSuccess: () => qc.invalidateQueries({ queryKey: ["data"] }) });
+  const picker = useRef<HTMLInputElement>(null);
   const d = q.data, job = d?.job, running = job?.status === "running";
+  const hasPrices = (d?.symbols ?? 0) > 0 || (d?.indexBars ?? 0) > 0;
   const years = d?.years ?? 0;
   return (
     <Panel title="Price history" aside={d?.symbols ? `${d.symbols} stocks, ${d.firstDate} to ${d.lastDate}` : "Not loaded"}>
@@ -54,6 +57,19 @@ function History() {
             : <Button variant={years >= 9 ? "quiet" : "primary"} disabled={!token || load.isPending} onClick={() => load.mutate()}>{years >= 9 ? "Update history" : `Load ${YEARS} years`}</Button>}
         </div>
       </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
+        {hasPrices ? <a href={apiUrl("/engine/data/prices.csv")} className="inline-flex items-center gap-1 text-gold underline"><Icon name="download" size={14} />Download prices CSV</a> : <span className="text-muted">Download is available once prices are loaded.</span>}
+        <input ref={picker} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ""; }} />
+        <button type="button" disabled={!token || upload.isPending || running} onClick={() => picker.current?.click()} className="rounded-md border border-line px-3 py-1.5 text-gold hover:border-gold disabled:opacity-50">{upload.isPending ? "Uploading…" : "Upload prices CSV"}</button>
+        <span className="text-muted">Same format as the download. Replaces the days it lists; run a scan to use them.</span>
+      </div>
+      {upload.data && (
+        <div className="mt-2 text-xs">
+          <p className="text-up">Added {upload.data.rows.toLocaleString("en-IN")} price rows for {upload.data.stocks} stocks{upload.data.index ? " and the index" : ""}.{upload.data.skipped ? ` ${upload.data.skipped.toLocaleString("en-IN")} rows were skipped.` : ""}</p>
+          {upload.data.errors.length > 0 && <ul className="mt-1 list-disc pl-5 text-gold">{upload.data.errors.slice(0, 5).map((x) => <li key={x}>{x}</li>)}</ul>}
+        </div>
+      )}
+      <ErrorLine error={upload.error} />
       {running && job && <div className="mt-3"><div className="tnum mb-1 text-xs text-muted">{job.done} of {job.total} stocks</div><Progress value={job.done} max={job.total} /></div>}
       {job?.failed.length ? <p className="mt-2 text-xs text-gold">Could not load {job.failed.length}: {job.failed.slice(0, 12).join(", ")}{job.failed.length > 12 ? "…" : ""}</p> : null}
       {job?.error && <p className="mt-2 text-xs text-down">{job.error}</p>}

@@ -35,6 +35,7 @@ export function createEngineRouter({ env, engine, kiteData }: { env: Env; engine
   const r = Router();
   const admin = requireAdmin(env.ADMIN_TOKEN);
   const csvText = express.text({ type: ["text/*", "application/csv", "application/octet-stream"], limit: "8mb" });
+  const bigCsv = express.text({ type: ["text/*", "application/csv", "application/octet-stream"], limit: "64mb" });
   const nameOf = (id: string) => STRATEGIES.find((s) => s.id === id)?.name ?? id;
   const numberOf = (id: string) => STRATEGIES.findIndex((s) => s.id === id) + 1;
   const tag = (symbol: string) => ({ name: engine.lists.nameOf(symbol), group: engine.lists.groupOf(symbol), sector: engine.lists.sectorOf(symbol) });
@@ -109,6 +110,26 @@ export function createEngineRouter({ env, engine, kiteData }: { env: Env; engine
       const kind = z.enum(["constituents", "fundamentals"]).parse(req.params.kind);
       if (typeof req.body !== "string" || !req.body.trim()) throw new AppError(400, "EMPTY_FILE", "Send the CSV file as the request body (text/csv)");
       res.json({ ...engine.setReference(kind, req.body, "upload"), file: DATA_FILES[kind] });
+    } catch (e) { next(e); }
+  });
+
+  /** Download the loaded daily prices as CSV: every stock and the index, or only ?symbols=A,B,C. */
+  r.get("/engine/data/prices.csv", (req, res, next) => {
+    try {
+      const only = typeof req.query.symbols === "string" ? req.query.symbols.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) : [];
+      const chunks = engine.priceExport(only);
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="stockpilot-prices-${new Date().toISOString().slice(0, 10)}.csv"`);
+      for (const c of chunks) res.write(c);
+      res.end();
+    } catch (e) { next(e); }
+  });
+
+  /** Upload a price CSV (same format as the download) to add to the loaded history. Up to 64 MB. */
+  r.post("/engine/data/prices", admin, bigCsv, (req, res, next) => {
+    try {
+      if (typeof req.body !== "string" || !req.body.trim()) throw new AppError(400, "EMPTY_FILE", "Send the CSV file as the request body (text/csv)");
+      res.json(engine.importPrices(req.body));
     } catch (e) { next(e); }
   });
 
