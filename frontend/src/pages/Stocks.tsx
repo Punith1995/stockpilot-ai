@@ -120,8 +120,8 @@ function Report({ symbol, onClose }: { symbol: string; onClose: () => void }) {
               )}
             </section>
             <section>
-              <h3 className="mb-2 flex items-baseline justify-between text-sm font-semibold">Fundamentals {r.fundamentals && <span className="tnum font-normal text-muted">{r.fundamentals.known >= 4 ? `${r.fundamentals.score} of ${r.fundamentals.max}` : r.fundamentals.label}</span>}</h3>
-              {!r.fundamentals ? <p className="text-sm text-muted">No fundamentals for {symbol}. Add your fundamentals file in Settings to see growth, ROE, debt, cash flow and earnings yield.</p> : <ul className="space-y-1.5">{r.fundamentals.checks.map((c) => <CheckRow key={c.label} c={c} />)}</ul>}
+              <h3 className="mb-2 flex items-baseline justify-between text-sm font-semibold">Fundamentals {r.fundamentals && <span className="tnum font-normal text-muted">{r.fundamentals.known >= 3 ? `${r.fundamentals.label} · ${r.fundamentals.score} of ${r.fundamentals.known} known` : r.fundamentals.label}</span>}</h3>
+              {!r.fundamentals ? <p className="text-sm text-muted">No fundamentals for {symbol}. Add your fundamentals file in Settings to see growth, ROE, debt, cash flow and earnings yield.</p> : <><ul className="space-y-1.5">{r.fundamentals.checks.map((c) => <CheckRow key={c.label} c={c} />)}</ul>{r.fundamentals.known < r.fundamentals.max && <p className="mt-2 text-xs text-muted">{r.fundamentals.max - r.fundamentals.known} of {r.fundamentals.max} checks need figures your file does not have (growth needs two fiscal years of revenue, profit or EPS; cash flow needs operating_cash_flow).</p>}</>}
             </section>
           </div>
         </div>
