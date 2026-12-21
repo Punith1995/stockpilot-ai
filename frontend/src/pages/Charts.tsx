@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { useLive } from "../lib/live";
 import { ORDER, SHORT, StrategyDot } from "../lib/strategies";
 import { Chip, Empty, PageTitle, Panel, Seg, Select, fmt, tone } from "../components/ui";
 import { ErrorLine } from "../components/AdminNote";
@@ -60,6 +61,8 @@ export function Charts() {
     atr: { panes: [{ name: "ATR 14", color: COLORS.cyan, values: d.atr14 }] },
   } : { rsi: { panes: [] }, macd: { panes: [] }, adx: { panes: [] }, atr: { panes: [] } }), [d]);
 
+  const live = useLive([symbol]);
+  const lp = live.data?.prices[symbol];
   const last = d?.candles.at(-1), prev = d?.candles.at(-2);
   const chg = last && prev ? ((last.close - prev.close) / prev.close) * 100 : null;
   const recent = [...markers].sort((a, b) => b.time - a.time).slice(0, 10);
@@ -81,7 +84,8 @@ export function Charts() {
 
       <Panel
         title={<span className="flex flex-wrap items-baseline gap-x-3 gap-y-1"><span className="wide text-xl font-bold tracking-tight">{symbol}</span>
-          {last && <span className="tnum text-sm font-normal">{fmt.inr(last.close)} <span className={tone(chg)}>{fmt.pct(chg)}</span></span>}</span>}
+          {lp ? <span className="tnum text-sm font-normal">{fmt.inr(lp.last)} <span className={tone(lp.changePct)}>{fmt.pct(lp.changePct)}</span> <span className="text-xs text-dim">{live.data?.marketOpen ? "live" : "last price"}</span></span>
+            : last && <span className="tnum text-sm font-normal">{fmt.inr(last.close)} <span className={tone(chg)}>{fmt.pct(chg)}</span> <span className="text-xs text-dim">scan close</span></span>}</span>}
         aside={d && <span className="flex flex-wrap gap-2">{d.name && <span>{d.name}</span>}{d.sector && <span>{d.sector}</span>}<Link to={`/stocks?symbol=${symbol}`} className="text-gold underline">Stock page</Link></span>}
       >
         {q.isLoading ? <p className="py-24 text-center text-sm text-muted">Loading candles…</p> : !d ? <Empty>Type an NSE symbol above. Charts need Kite to be connected.</Empty> : (

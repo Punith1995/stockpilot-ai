@@ -167,16 +167,21 @@ export function createEngineRouter({ env, engine, kiteData }: { env: Env; engine
    * Live prices for every stock in the last scan, and the buy alerts and open alert trades checked against their
    * levels from the scan. Manual: the page asks for it, and it asks again only while the market is open.
    */
-  r.get("/engine/live", async (_req, res, next) => {
+  r.get("/engine/live", async (req, res, next) => {
     const open = marketOpen();
-    const base = { asOf: new Date().toISOString(), scannedAt: engine.scan?.finishedAt ?? null, marketOpen: open };
     const scan = engine.scan;
-    if (!scan) return res.json({ ...base, note: "Run a scan first.", prices: {} as Record<string, LivePrice>, alerts: {} as Record<string, LiveAlertRow> });
+    const base = { asOf: new Date().toISOString(), scannedAt: scan?.finishedAt ?? null, marketOpen: open };
     try {
-      const symbols = [...new Set([...scan.stocks.map((x) => x.symbol), ...scan.signals.map((x) => x.symbol), ...scan.positions.map((x) => x.symbol)])];
+      // Any NSE symbols can be asked for (a stock being charted need not be in the scan). The scan's stocks are always included.
+      const asked = typeof req.query.symbols === "string" ? req.query.symbols.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) : [];
+      if (asked.some((x) => !symbolParam.safeParse(x).success)) throw new AppError(400, "BAD_SYMBOL", "Use NSE symbols, such as TENNIND");
+      if (asked.length > 1000) throw new AppError(400, "TOO_MANY", "Ask for at most 1000 symbols at once");
+      const scanSymbols = scan ? [...scan.stocks.map((x) => x.symbol), ...scan.signals.map((x) => x.symbol), ...scan.positions.map((x) => x.symbol)] : [];
+      const symbols = [...new Set([...scanSymbols, ...asked])];
+      if (!symbols.length) return res.json({ ...base, note: "Run a scan first, or type a stock.", prices: {} as Record<string, LivePrice>, alerts: {} as Record<string, LiveAlertRow> });
       const quotes = await kiteData.liveQuotes(symbols);
       const prices = Object.fromEntries(Object.entries(quotes).map(([sym, q]) => [sym, livePrice(q)]));
-      const alerts = buildLiveAlerts(scan.signals, scan.positions, quotes);
+      const alerts = scan ? buildLiveAlerts(scan.signals, scan.positions, quotes) : {};
       res.json({ ...base, note: open ? null : "The market is closed, so these are the last traded prices.", prices, alerts });
     } catch (e) { next(e); }
   });
