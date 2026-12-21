@@ -14,7 +14,7 @@
  *  - trend strength (close ÷ 200-day SMA)
  *  - optional fundamental quality score (only with point-in-time fundamentals)
  */
-import { rollingVol, sma } from "../indicators.js";
+import { adx, rollingVol, rsi, sma } from "../indicators.js";
 import { fundamentalScore } from "../analysis.js";
 import { barToday, firstTradingDayOfMonth, type Evaluation, type StrategyCtx, type StrategyDef } from "../strategy.js";
 import { percentileRanks } from "../indicators.js";
@@ -43,11 +43,19 @@ export const MOMENTUM_DEFAULTS = {
   exitBelowSma50: true,
   exitOnNegativeMomentum: true,
   trailingStopPct: 20, // close this far below the highest close since entry; 0 = off
+  // improved-version filters, each switched on separately (all off in the original)
+  rsiFilter: false, // RSI(14) between rsiMin and rsiMax
+  rsiMin: 55,
+  rsiMax: 75,
+  adxFilter: false, // ADX(14) above adxMin
+  adxMin: 20,
+  sectorFilter: false, // the stock's sector stronger than NIFTY 50 over rsDays
+  niftyTrendFilter: false, // NIFTY 50 closes above its 50-day SMA
 };
 export type MomentumParams = typeof MOMENTUM_DEFAULTS;
 type MP = MomentumParams;
 
-interface SymPrep { fast: Float64Array; slow: Float64Array; vol: Float64Array; tv: Float64Array; v20: Float64Array; v50: Float64Array }
+interface SymPrep { fast: Float64Array; slow: Float64Array; vol: Float64Array; tv: Float64Array; v20: Float64Array; v50: Float64Array; rsi14: Float64Array; adx14: Float64Array }
 export interface MomPrep { per: Map<string, SymPrep>; tables: Map<number, MomentumTable> }
 
 export interface MomentumRow {
@@ -67,7 +75,7 @@ const months = (days: number) => (days % 21 === 0 ? `${days / 21} month${days ==
 const skipped = (days: number) => (days === 21 ? "last month" : days === 5 ? "last week" : `last ${days} days`);
 
 function prepSymbol(b: Bars, p: MP): SymPrep {
-  return { fast: sma(b.c, p.fastSma), slow: sma(b.c, p.slowSma), vol: rollingVol(b.c, p.volDays), tv: tradedValueCr(b, 20), v20: sma(b.v, 20), v50: sma(b.v, 50) };
+  return { fast: sma(b.c, p.fastSma), slow: sma(b.c, p.slowSma), vol: rollingVol(b.c, p.volDays), tv: tradedValueCr(b, 20), v20: sma(b.v, 20), v50: sma(b.v, 50), rsi14: rsi(b.c, 14), adx14: adx(b.h, b.l, b.c, 14).adx };
 }
 
 /** The per-stock numbers momentumTable needs, for every stock in the dataset. */
@@ -108,6 +116,7 @@ export function momentumTable(data: Dataset, d: number, p: MP, prep: MomPrep): M
     const trend = c / s.slow[i] - 1;
     let quality: number | null = null;
     if (useFund) quality = fundamentalScore(data.fundamentals!.asOf(sym, day), c)?.score ?? null;
+    const rsi14 = s.rsi14[i];
     const checks: Check[] = [
       ...(p.trendRule !== "fastAboveSlow" ? [
         { label: `Close above the ${p.fastSma}-day SMA (${fmt(s.fast[i])})`, pass: c > s.fast[i], kind: "setup" as const },
@@ -118,6 +127,10 @@ export function momentumTable(data: Dataset, d: number, p: MP, prep: MomPrep): M
       { label: `Stronger than NIFTY 50 over ${months(p.rsDays)} (${pct(rsNifty)})`, pass: rsNifty > 0, kind: "setup" },
       { label: `Momentum positive (${months(p.shortDays).replace(/ months?$/, "")} and ${months(p.longDays)}, ${skipped(p.skipDays)} left out: ${pct(m6x)}, ${pct(m12x)})`, pass: (m6x + m12x) / 2 > 0, kind: "setup" },
       { label: `Traded value ₹${fmt(s.tv[i], 1)} cr a day (needs ₹${p.minTradedValueCr} cr)`, pass: s.tv[i] >= p.minTradedValueCr, kind: "setup" },
+      ...(p.rsiFilter ? [{ label: `RSI(14) ${fmt(rsi14, 1)} between ${p.rsiMin} and ${p.rsiMax}`, pass: rsi14 >= p.rsiMin && rsi14 <= p.rsiMax, kind: "setup" as const }] : []),
+      ...(p.adxFilter ? [{ label: `ADX(14) ${fmt(s.adx14[i], 1)} above ${p.adxMin}`, pass: s.adx14[i] > p.adxMin, kind: "setup" as const }] : []),
+      ...(p.sectorFilter ? [{ label: `Sector ${sector ?? "unknown"} stronger than NIFTY 50 over ${months(p.rsDays)} (${pct(rsSector)})`, pass: rsSector > 0, kind: "setup" as const }] : []),
+      ...(p.niftyTrendFilter ? [{ label: `NIFTY 50 above its 50-day SMA`, pass: mkt.indexAboveSma(d, 50), kind: "setup" as const }] : []),
       ...(useFund ? [{ label: `Fundamental score ${quality ?? "—"} of 7 (needs ${p.minFundScore})`, pass: quality != null && quality >= p.minFundScore, kind: "setup" as const }] : []),
     ];
     rows.push({
@@ -254,3 +267,16 @@ export const multiFactorMomentum: StrategyDef<MP> = {
     return { checks, entry: null, score: row.score ?? undefined, watch: row.rank! <= p.retainRank ? `rank ${row.rank}: kept if already held, but only the top ${p.portfolioSize} are bought` : null };
   },
 };
+
+/** A named version of the strategy: the same code with its own defaults (the original never changes). */
+const momentumVariant = (id: string, name: string, summary: string, over: Partial<MP>): StrategyDef<MP> => ({
+  ...multiFactorMomentum, id, name, summary, defaults: { ...MOMENTUM_DEFAULTS, ...over },
+});
+
+export const multiFactorMomentumOriginal = momentumVariant("mfm-original", "Multi-factor momentum – Original", multiFactorMomentum.summary, {});
+export const multiFactorMomentumImproved = momentumVariant(
+  "mfm-improved",
+  "Multi-factor momentum – Improved",
+  "The original ranking and exits, with four extra eligibility filters, each switchable: RSI(14) between 55 and 75, ADX(14) above 20, the sector stronger than NIFTY 50 over 6 months, and NIFTY 50 above its 50-day SMA.",
+  { rsiFilter: true, adxFilter: true, sectorFilter: true, niftyTrendFilter: true },
+);

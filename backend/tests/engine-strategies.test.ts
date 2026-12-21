@@ -77,7 +77,7 @@ function momentumMarket(n = 320, tail?: (sym: string, i: number, p: number) => n
 describe("strategy 1: multi-factor momentum", () => {
   it("filters on trend and relative strength, then ranks by the composite score", () => {
     const data = momentumMarket();
-    const ctx = ctxFor("multi-factor-momentum", data);
+    const ctx = ctxFor("mfm-original", data);
     const t = momentumTable(data, ctx.d, ctx.params as never, ctx.prep as never);
     const f = t.rows.find((r) => r.symbol === "F")!;
     expect(f.eligible).toBe(false);
@@ -99,12 +99,12 @@ describe("strategy 1: multi-factor momentum", () => {
 
   it("explains a stock: BUY inside the top N, WATCH between N and the keep rank", () => {
     const data = momentumMarket();
-    const top = def("multi-factor-momentum").explain!(ctxFor("multi-factor-momentum", data, { portfolioSize: 2, retainRank: 4 }), "A")!;
+    const top = def("mfm-original").explain!(ctxFor("mfm-original", data, { portfolioSize: 2, retainRank: 4 }), "A")!;
     expect(top.entry).not.toBeNull();
     expect(top.entry!.stop!.level).toBeGreaterThan(0);
-    const third = ctxFor("multi-factor-momentum", data, { portfolioSize: 2, retainRank: 4 });
+    const third = ctxFor("mfm-original", data, { portfolioSize: 2, retainRank: 4 });
     const t = momentumTable(data, third.d, third.params as never, third.prep as never);
-    const ev = def("multi-factor-momentum").explain!(third, t.ranked[2].symbol)!;
+    const ev = def("mfm-original").explain!(third, t.ranked[2].symbol)!;
     expect(ev.entry).toBeNull();
     expect(ev.watch).toMatch(/kept if already held/);
   });
@@ -112,8 +112,8 @@ describe("strategy 1: multi-factor momentum", () => {
   it("holds the top N at equal weight, keeps holdings inside the keep rank, and sells on a close below the 50-day SMA", () => {
     // A collapses in the last 25 days: below its 50-day SMA, so it is sold between rebalances
     const data = momentumMarket(330, (s, i, p) => (s === "A" && i >= 305 ? p * 0.985 : p));
-    const params = mergeParams(def("multi-factor-momentum"), LIQ, { portfolioSize: 3, retainRank: 4, trailingStopPct: 0 });
-    const book = new Book(testConfig({ risk: { maxPositionPct: 40 } }), data, [{ def: def("multi-factor-momentum"), params }], newBookState("m", 1_000_000), { journalLimit: 500, recordSignals: true });
+    const params = mergeParams(def("mfm-original"), LIQ, { portfolioSize: 3, retainRank: 4, trailingStopPct: 0 });
+    const book = new Book(testConfig({ risk: { maxPositionPct: 40 } }), data, [{ def: def("mfm-original"), params }], newBookState("m", 1_000_000), { journalLimit: 500, recordSignals: true });
     book.run(280, data.days.length - 1);
     const buys = book.signals.filter((s) => s.action === "BUY");
     expect(new Set(buys.filter((s) => s.d === buys[0].d).map((s) => s.symbol)).size).toBe(3);
@@ -127,12 +127,12 @@ describe("strategy 1: multi-factor momentum", () => {
     const prevYear = rows.map((r) => ({ ...r, fiscalYear: 2023, published: DAY0 - 300, epsTtm: 8, revenue: 80, netProfit: 8 }));
     const base = momentumMarket();
     const data = { ...base, fundamentals: fundamentalsTable([...rows, ...prevYear]) };
-    const on = ctxFor("multi-factor-momentum", data, { useFundamentals: true, minFundScore: 6, wQuality: 10 });
+    const on = ctxFor("mfm-original", data, { useFundamentals: true, minFundScore: 6, wQuality: 10 });
     const t = momentumTable(data, on.d, on.params as never, on.prep as never);
     expect(t.fundamentalsUsed).toBe(true);
     expect(t.rows.find((r) => r.symbol === "A")!.eligible).toBe(false); // ROE 5%: score 5 of 7
     const undated = { ...base, fundamentals: fundamentalsTable(rows.map((r) => ({ ...r, published: null }))) };
-    const off = ctxFor("multi-factor-momentum", undated, { useFundamentals: true });
+    const off = ctxFor("mfm-original", undated, { useFundamentals: true });
     expect(momentumTable(undated, off.d, off.params as never, off.prep as never).fundamentalsUsed).toBe(false);
   });
 });
@@ -145,7 +145,7 @@ const SWING_MP = { ...MOMENTUM_DEFAULTS, minTradedValueCr: 0, fastSma: 9, slowSm
 describe("strategy 2: momentum swing", () => {
   it("trades only the top of strategy 1's momentum ranking", () => {
     const data = momentumMarket();
-    const ctx = ctxFor("momentum-swing", data, { topRank: 2 });
+    const ctx = ctxFor("swing-original", data, { topRank: 2 });
     const t = momentumTable(data, ctx.d, SWING_MP, momentumPrep(data, SWING_MP));
     const top = momentumSwing.explain!(ctx, t.ranked[0].symbol)!;
     expect(passed(top.checks, /Momentum rank 1 of/)).toBe(true);
@@ -160,7 +160,7 @@ describe("strategy 2: momentum swing", () => {
 
   it("buys a dip that turns up: 1.5 ATR stop, half at 1.5R, the rest at 3R or trailing, out after 10 days", () => {
     const data = dipMarket();
-    const ev = momentumSwing.explain!(ctxFor("momentum-swing", data), "Z")!;
+    const ev = momentumSwing.explain!(ctxFor("swing-original", data), "Z")!;
     expect(ev.entry).not.toBeNull();
     for (const re of [/9-day SMA above the 21-day SMA/, /21-day SMA rising over 3 days/, /Stronger than NIFTY 50/, /Momentum positive/, /Momentum rank 1 of 1/, /^Dip turned up: RSI\(2\)/, /First signal/, /Stop 1.5 ATR/]) expect(passed(ev.checks, re)).toBe(true);
     expect(ev.entry!.tag).toBe("Dip");
@@ -171,39 +171,39 @@ describe("strategy 2: momentum swing", () => {
     expect(ev.entry!.maxHoldDays).toBe(10);
     const z = data.bars.get("Z")!;
     expect(ev.entry!.maxEntryPrice).toBeCloseTo(z.c[z.length - 1] + ev.entry!.stop!.atr!, 6);
-    expect(momentumSwing.explain!(ctxFor("momentum-swing", data, { entry: "breakout" }), "Z")!.entry).toBeNull();
+    expect(momentumSwing.explain!(ctxFor("swing-original", data, { entry: "breakout" }), "Z")!.entry).toBeNull();
   });
 
   it("buys a close above the 10-day high on volume, but not without the volume", () => {
-    const ev = momentumSwing.explain!(ctxFor("momentum-swing", breakoutMarket(2000)), "Z")!;
+    const ev = momentumSwing.explain!(ctxFor("swing-original", breakoutMarket(2000)), "Z")!;
     expect(ev.entry?.tag).toBe("Breakout");
     expect(ev.entry!.reason).toMatch(/above the 10-day high .* on 2.0× volume/);
-    expect(momentumSwing.explain!(ctxFor("momentum-swing", breakoutMarket(1000)), "Z")!.entry).toBeNull();
-    expect(momentumSwing.explain!(ctxFor("momentum-swing", breakoutMarket(2000), { entry: "dip" }), "Z")!.entry).toBeNull();
+    expect(momentumSwing.explain!(ctxFor("swing-original", breakoutMarket(1000)), "Z")!.entry).toBeNull();
+    expect(momentumSwing.explain!(ctxFor("swing-original", breakoutMarket(2000), { entry: "dip" }), "Z")!.entry).toBeNull();
   });
 
   it("watches a top-ranked stock while it dips, and gives one alert per move", () => {
     const data = dipMarket([1.02]);
     const last = data.days.length - 1;
-    const dipping = momentumSwing.explain!(ctxFor("momentum-swing", data, {}, last - 2), "Z")!;
+    const dipping = momentumSwing.explain!(ctxFor("swing-original", data, {}, last - 2), "Z")!;
     expect(dipping.entry).toBeNull();
     expect(dipping.watch).toMatch(/^momentum rank 1, dipping \(RSI\(2\) \d+\): buy on a close above today's high/);
-    expect(momentumSwing.explain!(ctxFor("momentum-swing", data, {}, last - 1), "Z")!.entry).not.toBeNull();
-    const again = momentumSwing.explain!(ctxFor("momentum-swing", data), "Z")!;
+    expect(momentumSwing.explain!(ctxFor("swing-original", data, {}, last - 1), "Z")!.entry).not.toBeNull();
+    const again = momentumSwing.explain!(ctxFor("swing-original", data), "Z")!;
     expect(again.entry).toBeNull();
     expect(passed(again.checks, /Already signalled 1 candle ago/)).toBe(false);
-    expect(momentumSwing.explain!(ctxFor("momentum-swing", data, { cooldown: 0 }), "Z")!.entry).not.toBeNull();
+    expect(momentumSwing.explain!(ctxFor("swing-original", data, { cooldown: 0 }), "Z")!.entry).not.toBeNull();
   });
 
   it("rejects a signal whose stop would be too far away", () => {
-    const ev = momentumSwing.explain!(ctxFor("momentum-swing", dipMarket(), { maxStopPct: 0.5 }), "Z")!;
+    const ev = momentumSwing.explain!(ctxFor("swing-original", dipMarket(), { maxStopPct: 0.5 }), "Z")!;
     expect(ev.entry).toBeNull();
     expect(ev.watch).toMatch(/^signal rejected: stop 1.5 atr/);
   });
 
   it("sells when the stock leaves the top ranks or fails a momentum filter, like strategy 1", () => {
     const data = momentumMarket();
-    const ctx = ctxFor("momentum-swing", data, { keepRank: 2 });
+    const ctx = ctxFor("swing-original", data, { keepRank: 2 });
     const market = (ctx.prep as { market: unknown }).market;
     const t = momentumTable(data, ctx.d, SWING_MP, momentumPrep(data, SWING_MP));
     const env = (sym: string) => ({ ctx, b: data.bars.get(sym)!, i: data.bars.get(sym)!.length - 1, symbol: sym });
@@ -216,8 +216,8 @@ describe("strategy 2: momentum swing", () => {
     const data = dipMarket([1.01, 1.01, 1.01]);
     const z = data.bars.get("Z")!;
     const i = z.length - 1;
-    const s = momentumSwing.rules.prepareSymbol(z, mergeParams(def("momentum-swing"), LIQ));
-    const env = { ctx: ctxFor("momentum-swing", data, {}, i), b: z, i, symbol: "Z" };
+    const s = momentumSwing.rules.prepareSymbol(z, mergeParams(def("swing-original"), LIQ));
+    const env = { ctx: ctxFor("swing-original", data, {}, i), b: z, i, symbol: "Z" };
     expect(momentumSwing.rules.trail!(s, env, { entryDay: z.day[i - 3], target: { done: false } } as never, null)).toBeNull();
     const hc = Math.max(...Array.from(z.c.slice(i - 3, i + 1)));
     expect(momentumSwing.rules.trail!(s, env, { entryDay: z.day[i - 3], target: { done: true } } as never, null)).toBeCloseTo(hc - 2 * s.atr[i], 6);
@@ -248,7 +248,7 @@ describe("strategy 3: EMA 20/50 crossover", () => {
 
   it("alerts when the 20 EMA crosses above the 50 EMA, with a 2 ATR stop, target 1 at 2R (half) and target 2 at 3R (the rest)", () => {
     const data = crossMarket();
-    const ev = emaCross.explain!(ctxFor("ema-cross", data), "Z")!;
+    const ev = emaCross.explain!(ctxFor("ema-original", data), "Z")!;
     expect(ev.entry).not.toBeNull();
     for (const re of [/^20 EMA crossed above the 50 EMA today/, /Close above the 20 EMA/, /RSI\(14\)/, /Stop 2 ATR/]) expect(passed(ev.checks, re)).toBe(true);
     expect(ev.entry!.tag).toBe("20/50 cross");
@@ -260,36 +260,36 @@ describe("strategy 3: EMA 20/50 crossover", () => {
   it("keeps the cross for 1 or 2 candles but gives one alert per cross", () => {
     const data = crossMarket(1);
     const last = data.days.length - 1;
-    expect(emaCross.explain!(ctxFor("ema-cross", data, {}, last - 1), "Z")!.entry).not.toBeNull();
-    const next = emaCross.explain!(ctxFor("ema-cross", data), "Z")!;
+    expect(emaCross.explain!(ctxFor("ema-original", data, {}, last - 1), "Z")!.entry).not.toBeNull();
+    const next = emaCross.explain!(ctxFor("ema-original", data), "Z")!;
     expect(passed(next.checks, /crossed above the 50 EMA 1 candle ago/)).toBe(true);
     expect(next.entry).toBeNull(); // already alerted yesterday
-    expect(emaCross.explain!(ctxFor("ema-cross", data, { window: 1 }), "Z")!.checks[0].pass).toBe(false);
-    expect(emaCross.explain!(ctxFor("ema-cross", crossMarket(2)), "Z")!.checks[0].pass).toBe(false); // 2 candles ago: too old
+    expect(emaCross.explain!(ctxFor("ema-original", data, { window: 1 }), "Z")!.checks[0].pass).toBe(false);
+    expect(emaCross.explain!(ctxFor("ema-original", crossMarket(2)), "Z")!.checks[0].pass).toBe(false); // 2 candles ago: too old
   });
 
   it("applies the optional filters only when switched on", () => {
     const data = crossMarket();
-    expect(emaCross.explain!(ctxFor("ema-cross", data), "Z")!.checks.length).toBe(5);
-    const all = emaCross.explain!(ctxFor("ema-cross", data, { trendFilter: "above200", leadersOnly: true, volMult: 1.5 }), "Z")!;
+    expect(emaCross.explain!(ctxFor("ema-original", data), "Z")!.checks.length).toBe(5);
+    const all = emaCross.explain!(ctxFor("ema-original", data, { trendFilter: "above200", leadersOnly: true, volMult: 1.5 }), "Z")!;
     expect(all.checks.length).toBe(8);
     expect(passed(all.checks, /Volume/)).toBe(false);
     expect(all.entry).toBeNull();
   });
 
   it("rejects a cross whose stop would be too far away, and watches a 20 EMA closing in on the 50 EMA", () => {
-    const ev = emaCross.explain!(ctxFor("ema-cross", crossMarket(), { maxStopPct: 0.5 }), "Z")!;
+    const ev = emaCross.explain!(ctxFor("ema-original", crossMarket(), { maxStopPct: 0.5 }), "Z")!;
     expect(ev.entry).toBeNull();
     expect(ev.watch).toMatch(/^cross rejected: stop 2 atr/);
     const data = crossMarket();
-    const before = emaCross.explain!(ctxFor("ema-cross", data, {}, data.days.length - 2), "Z")!;
+    const before = emaCross.explain!(ctxFor("ema-original", data, {}, data.days.length - 2), "Z")!;
     expect(before.watch).toMatch(/^20 EMA is [\d.]+% below the 50 EMA and closing in/);
   });
 
   it("sells half at target 1 and the rest at target 2", () => {
     const data = crossMarket(40);
     const k = data.days.length - 1 - 40;
-    const book = new Book(testConfig(), data, [{ def: def("ema-cross"), params: mergeParams(def("ema-cross"), LIQ) }], newBookState("x", 1_000_000), { journalLimit: 100 });
+    const book = new Book(testConfig(), data, [{ def: def("ema-original"), params: mergeParams(def("ema-original"), LIQ) }], newBookState("x", 1_000_000), { journalLimit: 100 });
     book.run(k, data.days.length - 1);
     const t = book.state.trades.filter((x) => x.symbol === "Z");
     expect(t.map((x) => x.exitReason)).toEqual(["target", "second target"]);
@@ -307,12 +307,12 @@ describe("strategy 3: EMA 20/50 crossover", () => {
     const data = dataset([barsFromCloses("Z", closes, undefined, 0.8)], { index: flatIndex(closes.length) });
     const z = data.bars.get("Z")!;
     const e20 = ema(z.c, 20), e50 = ema(z.c, 50);
-    const params = mergeParams(def("ema-cross"), LIQ);
+    const params = mergeParams(def("ema-original"), LIQ);
     const s = emaCross.rules.prepareSymbol(z, params);
     let j = z0.length; while (!(z.c[j] < e50[j])) j++;
-    expect(emaCross.rules.exit(s, { ctx: ctxFor("ema-cross", data, {}, j), b: z, i: j, symbol: "Z" }, {} as never, null)?.reason).toMatch(/^closed below the 50 EMA/);
+    expect(emaCross.rules.exit(s, { ctx: ctxFor("ema-original", data, {}, j), b: z, i: j, symbol: "Z" }, {} as never, null)?.reason).toMatch(/^closed below the 50 EMA/);
     let x = z0.length; while (!(e20[x - 1] >= e50[x - 1] && e20[x] < e50[x])) x++;
-    expect(emaCross.rules.exit(s, { ctx: ctxFor("ema-cross", data, { exitBelowSlow: false }, x), b: z, i: x, symbol: "Z" }, {} as never, null)?.reason).toBe("20 EMA crossed below the 50 EMA");
+    expect(emaCross.rules.exit(s, { ctx: ctxFor("ema-original", data, { exitBelowSlow: false }, x), b: z, i: x, symbol: "Z" }, {} as never, null)?.reason).toBe("20 EMA crossed below the 50 EMA");
   });
 });
 
@@ -335,7 +335,7 @@ describe("daily scan", () => {
   it("gives a fresh BUY with levels, a risk-based quantity and the conditions behind it", async () => {
     const data = dipMarket();
     const cfg = testConfig({ scan: { lookback: 2, holdWindowDays: 60 } });
-    const res = await runScan(cfg, data, [{ def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 1 }], ["Z"]);
+    const res = await runScan(cfg, data, [{ def: def("swing-original"), params: mergeParams(def("swing-original"), LIQ), capitalShare: 1 }], ["Z"]);
     const buy = res.signals.find((s) => s.symbol === "Z" && s.type === "BUY")!;
     expect(buy.fresh).toBe(true);
     expect(buy.barsAgo).toBe(0);
@@ -351,7 +351,7 @@ describe("daily scan", () => {
   });
 
   it("keeps yesterday's alert fresh, but not older ones (2 to 10-day trades need fresh signals)", async () => {
-    const run = (data: Dataset) => runScan(testConfig({ scan: { lookback: 2, holdWindowDays: 60 } }), data, [{ def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 1 }], ["Z"]);
+    const run = (data: Dataset) => runScan(testConfig({ scan: { lookback: 2, holdWindowDays: 60 } }), data, [{ def: def("swing-original"), params: mergeParams(def("swing-original"), LIQ), capitalShare: 1 }], ["Z"]);
     const y = (await run(dipMarket([1.001]))).signals.find((s) => s.symbol === "Z" && s.type === "BUY")!;
     expect(y.barsAgo).toBe(1);
     expect(y.fresh).toBe(true);
@@ -384,8 +384,8 @@ describe("daily scan", () => {
     const filler = { id: "filler", name: "f", summary: "", kind: "swing" as const, rebalance: "daily" as const, defaults: {}, scenarios: [], requires: {}, universes: () => ["selected" as const], usesRegimeFilter: () => false, prepare: () => null, isRebalanceDay: () => true,
       generateSignals: (ctx: StrategyCtx) => (ctx.d === last - 30 ? [{ symbol: "Y", action: "BUY" as const, reason: "r", stop: { level: 1 } }] : []) };
     const cfg = testConfig({ risk: { maxOpenPositions: 1 }, scan: { holdWindowDays: 60 } });
-    const res = await runScan(cfg, data, [{ def: filler, params: {}, capitalShare: 0.5 }, { def: def("momentum-swing"), params: mergeParams(def("momentum-swing"), LIQ), capitalShare: 0.5 }], ["Z"]);
-    const x = res.signals.find((s) => s.symbol === "Z" && s.strategyId === "momentum-swing")!;
+    const res = await runScan(cfg, data, [{ def: filler, params: {}, capitalShare: 0.5 }, { def: def("swing-original"), params: mergeParams(def("swing-original"), LIQ), capitalShare: 0.5 }], ["Z"]);
+    const x = res.signals.find((s) => s.symbol === "Z" && s.strategyId === "swing-original")!;
     expect(x.type).toBe("BUY");
     expect(x.sizing!.qty).toBeGreaterThan(0);
     expect(x.note).toMatch(/full/);

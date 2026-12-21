@@ -10,8 +10,8 @@
  *  3. Close of day d: equity is marked, time exits are queued, trailing stops are raised, and
  *     strategies generate signals using data up to d. Those fill at the next open.
  *
- * A book may hold several swing strategies (they share cash, position and sector limits) but at
- * most one portfolio strategy. When strategies run together each gets a share of the capital
+ * A book may hold several swing and portfolio strategies: each portfolio strategy rebalances only its own
+ * holdings (orders, positions and targets are kept per strategy id), and they share cash, position and sector limits. When strategies run together each gets a share of the capital
  * (capitalShare); the open-position limit, the per-stock cap and the sector cap are book-wide,
  * so two strategies never hold the same stock at once.
  */
@@ -89,8 +89,6 @@ export class Book {
     readonly state: BookState,
     private opts: BookOptions,
   ) {
-    const portfolios = strategies.filter((s) => s.def.kind === "portfolio");
-    if (portfolios.length > 1) throw new Error("A book can hold at most one portfolio strategy");
     for (const s of strategies) this.preps.set(s.def.id, opts.preps?.get(s.def.id) ?? s.def.prepare(data, s.params));
     this.indexMa = sma(data.index.c, cfg.risk.regimeFilter.maPeriod);
     this.slots = splitSlots(cfg.risk.maxOpenPositions, strategies.map((s) => ({ id: s.def.id, share: s.capitalShare ?? 1 })));
