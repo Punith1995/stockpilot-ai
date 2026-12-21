@@ -3,16 +3,17 @@ import { api } from "./api";
 import type { LiveAlert, LiveBoard } from "../types";
 
 /**
- * Live prices for the last scan. Asks once when the page opens, and again every minute only while the market is
- * open (9:15 to 15:30 IST, weekdays). Scans are never run here: they stay manual.
+ * Live prices from Kite for the given NSE symbols (and the scan's stocks, when a scan exists). Asks when the page
+ * opens, then every minute while the market is open (9:15 to 15:30 IST, weekdays) and every 5 minutes otherwise,
+ * so a page opened before the open turns live without a refresh. Scans are never run here.
  */
-export function useLive(enabled = true) {
+export function useLive(symbols: string[] = []) {
+  const key = [...new Set(symbols)].sort().join(",");
   return useQuery({
-    queryKey: ["live"],
-    queryFn: () => api<LiveBoard>("/engine/live"),
-    enabled,
+    queryKey: ["live", key],
+    queryFn: () => api<LiveBoard>(`/engine/live${key ? `?symbols=${encodeURIComponent(key)}` : ""}`),
     retry: false,
-    refetchInterval: (q) => (q.state.data?.marketOpen ? 60_000 : false),
+    refetchInterval: (q) => (q.state.data?.marketOpen ? 60_000 : 300_000),
   });
 }
 

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { useLive } from "../lib/live";
 import { ORDER, SHORT, StrategyDot, useLeaderboard, useScan } from "../lib/strategies";
 import { ErrorLine } from "../components/AdminNote";
 import { Chip, Empty, Figure, PageTitle, Panel, Seg, Select, fmt, tone } from "../components/ui";
@@ -41,11 +42,13 @@ function Report({ symbol, onClose }: { symbol: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ["stock", symbol], queryFn: () => api<StockReport>(`/engine/stock/${encodeURIComponent(symbol)}`), retry: false, staleTime: 5 * 60_000 });
   const chart = useQuery({ queryKey: ["chart", symbol, "1D"], queryFn: () => api<ChartData>(`/engine/chart/${encodeURIComponent(symbol)}?tf=1D`), retry: false, staleTime: 5 * 60_000 });
   const board = useLeaderboard().data?.board ?? null;
+  const live = useLive([symbol]);
+  const lp = live.data?.prices[symbol];
   const r = q.data, t = r?.technical, row = r?.row, m = r?.momentum;
   const fresh = r?.signals.filter((s) => s.fresh) ?? [];
   return (
     <Panel className="mb-4"
-      title={<span className="flex flex-wrap items-baseline gap-x-3"><span className="wide text-xl font-bold tracking-tight">{symbol}</span>{t && <span className="tnum text-sm font-normal">{fmt.inr(t.close)} <span className={tone(t.changePct)}>{fmt.pct(t.changePct)}</span></span>}</span>}
+      title={<span className="flex flex-wrap items-baseline gap-x-3"><span className="wide text-xl font-bold tracking-tight">{symbol}</span>{lp ? <span className="tnum text-sm font-normal">{fmt.inr(lp.last)} <span className={tone(lp.changePct)}>{fmt.pct(lp.changePct)}</span> <span className="text-xs text-dim">{live.data?.marketOpen ? "live" : "last price"}</span></span> : t && <span className="tnum text-sm font-normal">{fmt.inr(t.close)} <span className={tone(t.changePct)}>{fmt.pct(t.changePct)}</span></span>}</span>}
       aside={<span className="flex flex-wrap items-center gap-3">{r?.name && <span>{r.name}</span>}{r?.sector && <span>{r.sector}</span>}<Link to={`/charts?symbol=${symbol}`} className="text-gold underline">Full chart</Link><button type="button" aria-label="Close" onClick={onClose}><Icon name="x" size={16} /></button></span>}>
       {q.isLoading ? <p className="py-10 text-sm text-muted">Loading {symbol}…</p> : <ErrorLine error={q.error} />}
       {r && (
@@ -131,6 +134,7 @@ const pc = (v: number | null) => (v != null ? v * 100 : null);
 type Sort = "momentum" | "rs" | "symbol";
 
 function StockList({ onPick }: { onPick: (s: string) => void }) {
+  const live = useLive();
   const scan = useScan();
   const res = scan.data?.result;
   const [group, setGroup] = useState<"all" | Group>("all");
@@ -160,11 +164,12 @@ function StockList({ onPick }: { onPick: (s: string) => void }) {
         <>
           <div className="-mx-4 overflow-x-auto sm:-mx-5">
             <table className="narrow tnum w-full min-w-[760px] text-sm">
-              <thead className="text-left text-xs text-muted"><tr>{["Stock", "Close", "Day", "Trend", "vs NIFTY", "RS", "Momentum", ...ORDER.map((id) => SHORT[id])].map((h) => <th key={h} className="px-3 pb-2 font-medium first:pl-4 sm:first:pl-5">{h}</th>)}</tr></thead>
+              <thead className="text-left text-xs text-muted"><tr>{["Stock", "Close", "Live", "Day", "Trend", "vs NIFTY", "RS", "Momentum", ...ORDER.map((id) => SHORT[id])].map((h) => <th key={h} className="px-3 pb-2 font-medium first:pl-4 sm:first:pl-5">{h}</th>)}</tr></thead>
               <tbody>{rows.slice(0, n).map((s) => (
                 <tr key={s.symbol} className="cursor-pointer border-t border-line hover:bg-raised/40" onClick={() => onPick(s.symbol)}>
                   <td className="py-2 pl-4 pr-3 sm:pl-5"><button type="button" className="font-semibold hover:text-gold" onClick={(e) => { e.stopPropagation(); onPick(s.symbol); }}>{s.symbol}</button><div className="max-w-[12rem] truncate text-xs text-dim">{s.name ?? s.sector}</div></td>
                   <td className="px-3 py-2">{fmt.inr(s.close)}</td>
+                  <td className="px-3 py-2">{live.data?.prices[s.symbol] ? <span className="font-semibold">{fmt.inr(live.data.prices[s.symbol].last)}</span> : <span className="text-muted">—</span>}</td>
                   <td className={`px-3 py-2 ${tone(s.changePct)}`}>{fmt.pct(s.changePct, 1)}</td>
                   <td className={`px-3 py-2 ${s.trend === "Uptrend" ? "text-up" : s.trend === "Downtrend" ? "text-down" : "text-muted"}`}>{s.trend}</td>
                   <td className={`px-3 py-2 ${tone(s.rsNifty)}`}>{fmt.pct(s.rsNifty, 0)}</td>

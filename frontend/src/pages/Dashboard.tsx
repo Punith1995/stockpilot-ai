@@ -50,8 +50,8 @@ export function Dashboard() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted">
-        <span>{liveBoard ? (liveBoard.marketOpen ? "Market open: live prices update every minute." : "Market closed: prices are the last traded price.") : live.error ? `Live prices unavailable: ${(live.error as Error).message}` : "Live prices load after a scan."}</span>
-        <button type="button" onClick={() => void live.refetch()} disabled={!res || live.isFetching} className="rounded-md border border-line px-3 py-1.5 text-gold hover:border-gold disabled:opacity-50">{live.isFetching ? "Updating…" : "Refresh prices"}</button>
+        <span>{liveBoard ? (liveBoard.marketOpen ? "Market open: live prices update every minute." : "Market closed: prices are the last traded price.") : live.error ? `Live prices unavailable: ${(live.error as Error).message}` : "Live prices load when the page opens."}</span>
+        <button type="button" onClick={() => void live.refetch()} disabled={live.isFetching} className="rounded-md border border-line px-3 py-1.5 text-gold hover:border-gold disabled:opacity-50">{live.isFetching ? "Updating…" : "Refresh prices"}</button>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
