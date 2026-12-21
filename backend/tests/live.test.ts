@@ -52,12 +52,12 @@ describe("buildLiveAlerts", () => {
         { key: "s3", symbol: "ZZZ", type: "BUY", fresh: true, levels: { entry: 1, stop: 0.5, target1: 2, target2: null } },
         { key: "s4", symbol: "AAA", type: "EXIT", fresh: true, levels: null },
       ],
-      [{ strategyId: "ema-cross", symbol: "BBB", stop: 55, target1: null, target2: null }],
+      [{ strategyId: "ema-original", symbol: "BBB", stop: 55, target1: null, target2: null }],
       quotes,
     );
-    expect(Object.keys(rows).sort()).toEqual(["pos:ema-cross|BBB", "s1"]);
+    expect(Object.keys(rows).sort()).toEqual(["pos:ema-original|BBB", "s1"]);
     expect(rows.s1).toMatchObject({ kind: "BUY", last: 100, changePct: 2.04, alert: "AT_BUY" });
-    expect(rows["pos:ema-cross|BBB"]).toMatchObject({ kind: "POSITION", alert: "STOP_HIT" });
+    expect(rows["pos:ema-original|BBB"]).toMatchObject({ kind: "POSITION", alert: "STOP_HIT" });
   });
 });
 

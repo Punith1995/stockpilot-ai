@@ -6,12 +6,14 @@
  *  - relative-strength percentiles across the selected stock lists
  * Every value for calendar day d uses bars up to d only.
  */
-import { percentileRanks, rsScore } from "../indicators.js";
+import { percentileRanks, rsScore, sma } from "../indicators.js";
 import type { Bars, Dataset, UniverseId } from "../types.js";
 
 export interface MarketCtx {
   /** NIFTY 50 return over n of its bars, ending on calendar day d. */
   indexRet(d: number, n: number): number;
+  /** True when NIFTY 50 closed above its n-day SMA on calendar day d (false while the SMA is still warming up). */
+  indexAboveSma(d: number, n: number): boolean;
   /** Sector return over n calendar trading days ending at d (equal-weighted sector index). */
   sectorRet(sector: string, d: number, n: number): number;
   /** Relative-strength percentile (0 to 100) of a stock among the selected lists on day d. */
@@ -26,7 +28,14 @@ export function marketCtx(data: Dataset): MarketCtx {
   const idx = data.index;
   const sectorLevels = buildSectorIndices(data);
   let rsPct: Map<string, Float32Array> | null = null;
+  const smas = new Map<number, Float64Array>();
   const ctx: MarketCtx = {
+    indexAboveSma(d, n) {
+      let avg = smas.get(n);
+      if (!avg) { avg = sma(idx.c, n); smas.set(n, avg); }
+      const j = data.indexLast[d];
+      return j >= 0 && Number.isFinite(avg[j]) && idx.c[j] > avg[j];
+    },
     indexRet(d, n) {
       const j = data.indexLast[d];
       return j >= n ? idx.c[j] / idx.c[j - n] - 1 : NaN;

@@ -8,7 +8,7 @@ signals here and trade in your broker app. No options, futures or intraday tradi
 
 ## How you use it
 1. Each trading day, log in to Kite on the Settings page (Zerodha ends every session around 6 am).
-2. After the close, press **Scan now** on the Dashboard or Signals page. The three strategies are run
+2. After the close, press **Scan now** on the Dashboard or Signals page. The six strategy configurations are run
    together over NIFTY 100, Midcap 150 and Smallcap 250 (switch lists on or off in Settings), and the app
    lists fresh BUY, EXIT and WATCH signals from the last 2 completed daily candles, each with entry, stop,
    targets, suggested quantity, capital, maximum loss, reward to risk, score, and the conditions that
@@ -18,9 +18,29 @@ signals here and trade in your broker app. No options, futures or intraday tradi
    seconds). If the server restarts or sleeps anyway, the Dashboard shows this browser's copy of the last
    scan, marked as such, and says when a scan was lost; backtests pause the same way.
 3. Once, and again every few months: load 11 years of history on the Backtest page, then **Compare all
-   three** to see how each held up out of sample.
+   six** to see how each held up out of sample.
 
-## The three strategies
+## The six strategy configurations
+
+Three originals, unchanged in their rules, and three improved versions. Each has its own parameters,
+signals, backtest, statistics, alerts and on/off switch. Originals are never overwritten.
+
+| # | Configuration | What changes from the original |
+|---|---|---|
+| 1 | Multi-factor momentum – Original | (the rules below) |
+| 2 | Momentum swing – Original | (the rules below) |
+| 3 | EMA 20/50 crossover – Original | (the rules below) |
+| 4 | Multi-factor momentum – Improved | Four extra eligibility filters, each switchable: RSI(14) between 55 and 75, ADX(14) above 20, the sector stronger than NIFTY 50 over 6 months, NIFTY 50 above its 50-day SMA |
+| 5 | Momentum swing – Improved | Pullback: also RSI(14) above 50 and NIFTY 50 above its 50-day SMA. Breakout: volume 1.5× (not 1.3×), RSI(14) between 55 and 75, ADX(14) above 20, NIFTY 50 above its 50-day SMA |
+| 6 | EMA trend confirmation – Improved | Entry on the EMA trend, not the cross: 20 EMA above 50 EMA, 50 EMA rising over 10 days, close above the 20 EMA, RSI(14) 55 to 70, ADX(14) above 20, volume 1.3×, NIFTY 50 above its 50-day SMA. One alert, on the first candle where all hold. Same stop, targets and exits |
+
+Ranking: only out-of-sample results count. A configuration needs at least 3 years of history, 100 closed
+trades (both settable) and a positive out-of-sample return and expectancy; otherwise it shows **UNQUALIFIED**
+with the reasons. Qualified ones are scored 0 to 100: out-of-sample Sharpe 25, profit factor 20, expectancy 20,
+maximum drawdown 15, CAGR 10, win rate 10. A high win rate alone never ranks first. The original rules
+are described below; the improved ones add the filters in the table.
+
+## The original strategies
 | # | Strategy | Holding | Entry | Exit |
 |---|---|---|---|---|
 | 1 | Multi-factor momentum (monthly portfolio) | 1 to 6 months | Close above the 50 and 200-day SMAs, 50 above 200, 200 rising, stronger than NIFTY 50, positive momentum, enough liquidity; ranked by a composite of 6 and 12-month momentum (last month left out), relative strength, volatility-adjusted momentum and trend strength (plus an optional point-in-time fundamentals score). The top 25 are held at equal weight. | Rank outside the top 40, momentum turns negative, a close below the 50-day SMA, or the 20% trailing stop. |
@@ -60,7 +80,7 @@ value and returns.
 ## Pages
 | Page | What it shows |
 |---|---|
-| Dashboard | Market status, Kite status, the scan time, live prices from Kite for the scanned stocks (refreshed every minute only while the market is open, or on **Refresh prices**), every fresh buy alert (entry, stop, target, quantity) with a live check against its levels (can buy, above the buy level, below the stop, or past a target) and sell alert, open trades from the alerts with today's stop and live price, the three strategies, top-ranked stocks, the portfolio within your limits and its sector exposure |
+| Dashboard | Market status, Kite status, the scan time, live prices from Kite for the scanned stocks (refreshed every minute only while the market is open, or on **Refresh prices**), every fresh buy alert (entry, stop, target, quantity) with a live check against its levels (can buy, above the buy level, below the stop, or past a target) and sell alert, open trades from the alerts with today's stop and live price, the six configurations, top-ranked stocks, the portfolio within your limits and its sector exposure |
 | Signals | All, buy, exit and watch signals with filters for strategy, stock list, date and symbol, sorting by score or relative strength, the reasons behind each signal, CSV export, browser notifications |
 | Charts | Stock search by symbol or company name with suggestions; zoom and move buttons (the indicator panels follow); daily or weekly candles, volume, EMA 9/20/21/50, SMA 9/21/20/50/150/200, RSI, MACD, ADX, ATR (each strategy's own indicators by default), buy and exit markers, entry, stop and target lines |
 | Backtest | Price history (load from Kite, or **download** all loaded prices as a CSV and **upload** a CSV in the same format to add to them; uploads last until the server restarts), comparison and ranking, and a backtest form: strategy (or all three together), stock lists or chosen stocks, capital, period, settings. A trade chart for every traded stock: candles with a green arrow on each buy and a red arrow on each sell (partial sells too), the buy, stop and target lines of the chosen trade, zoom and move buttons, pinch to zoom, and next and previous trade |

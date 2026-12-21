@@ -17,10 +17,10 @@
  * trade is closed after 10 trading days at the latest, and earlier when the stock drops out of the top
  * 40 or fails a filter (for example the 9-day SMA falling below the 21-day SMA).
  */
-import { atr, avgPrior, rollingMax, rsi } from "../indicators.js";
+import { adx, atr, avgPrior, rollingMax, rsi } from "../indicators.js";
 import { membersOf, swingStrategy, type Evaluation } from "../strategy.js";
 import type { Bars, Check, Dataset } from "../types.js";
-import { fmt, pct } from "./market.js";
+import { fmt, marketCtx, pct } from "./market.js";
 import { MOMENTUM_DEFAULTS, momentumPrep, momentumTable, type MomentumParams, type MomentumRow, type MomPrep } from "./momentum.js";
 
 export const MOMENTUM_SWING_DEFAULTS = {
@@ -44,10 +44,16 @@ export const MOMENTUM_SWING_DEFAULTS = {
   target2R: 3, // 0 = no fixed second target: the rest rides the trailing stop
   trailAtr: 2, // after target 1: stop at the highest close since entry minus this many ATR; 0 = off
   maxHoldDays: 10, // sell what is left after this many trading days
+  // improved-version filters (all off in the original)
+  dipRsi14Min: 0, // dip: RSI(14) above this; 0 = off
+  brkRsiMin: 0, // breakout: RSI(14) between these; 0 = off
+  brkRsiMax: 100,
+  brkAdxMin: 0, // breakout: ADX(14) above this; 0 = off
+  niftyTrend: false, // both entries: NIFTY 50 above its 50-day SMA
 };
 type SP = typeof MOMENTUM_SWING_DEFAULTS;
 
-interface SS { rsi2: Float64Array; atr: Float64Array; hiPrev: Float64Array; volAvg: Float64Array }
+interface SS { rsi2: Float64Array; rsi14: Float64Array; adx14: Float64Array; atr: Float64Array; hiPrev: Float64Array; volAvg: Float64Array }
 interface Day { rows: Map<string, MomentumRow>; total: number }
 interface SM { mom: MomPrep; mp: MomentumParams; days: Map<number, Day> }
 
@@ -64,13 +70,18 @@ function rankingAt(m: SM, data: Dataset, d: number): Day {
   return x;
 }
 
-/** Which entry fired on candle i, if any (price and volume only). */
-function trigger(s: SS, p: SP, b: Bars, i: number): { dip: boolean; breakout: boolean; dipRsi: number } {
+/**
+ * Which entry fired on candle i, if any. The NIFTY 50 state is the one for today: for earlier candles
+ * (the duplicate check) it is an approximation, still causal.
+ */
+function trigger(s: SS, p: SP, b: Bars, i: number, niftyOk: boolean): { dip: boolean; breakout: boolean; dipRsi: number } {
   if (i < Math.max(p.dipDays, 2)) return { dip: false, breakout: false, dipRsi: NaN };
   let low = Infinity;
   for (let k = 0; k < p.dipDays; k++) low = Math.min(low, s.rsi2[i - k]);
-  const dip = p.entry !== "breakout" && low <= p.dipRsi && b.c[i] > b.h[i - 1];
-  const breakout = p.entry !== "dip" && b.c[i] > s.hiPrev[i] && (p.volMult <= 0 || b.v[i] >= p.volMult * s.volAvg[i]);
+  const market = !p.niftyTrend || niftyOk;
+  const dip = p.entry !== "breakout" && low <= p.dipRsi && b.c[i] > b.h[i - 1] && (p.dipRsi14Min <= 0 || s.rsi14[i] > p.dipRsi14Min) && market;
+  const rsiOk = (p.brkRsiMin <= 0 && p.brkRsiMax >= 100) || (s.rsi14[i] >= p.brkRsiMin && s.rsi14[i] <= p.brkRsiMax);
+  const breakout = p.entry !== "dip" && b.c[i] > s.hiPrev[i] && (p.volMult <= 0 || b.v[i] >= p.volMult * s.volAvg[i]) && rsiOk && (p.brkAdxMin <= 0 || s.adx14[i] > p.brkAdxMin) && market;
   return { dip, breakout, dipRsi: low };
 }
 const fired = (t: { dip: boolean; breakout: boolean }) => t.dip || t.breakout;
@@ -82,6 +93,7 @@ export const momentumSwing = swingStrategy<SP, SS>({
   defaults: MOMENTUM_SWING_DEFAULTS,
   choices: { entry: ["dipOrBreakout", "dip", "breakout"] },
   scenarios: [
+    { name: "Alternative: all out at 2R", params: { target1R: 2, partialFraction: 1, target2R: 0 } },
     { name: "Dips only", params: { entry: "dip" } },
     { name: "Breakouts only", params: { entry: "breakout" } },
     { name: "Top 10 only", params: { topRank: 10, keepRank: 20 } },
@@ -101,7 +113,7 @@ export const momentumSwing = swingStrategy<SP, SS>({
   usesRegimeFilter: () => true,
 }, {
   prepareSymbol(b: Bars, p: SP): SS {
-    return { rsi2: rsi(b.c, 2), atr: atr(b.h, b.l, b.c, 14), hiPrev: rollingMax(b.h, Math.max(1, p.breakoutDays), false), volAvg: avgPrior(b.v, 20) };
+    return { rsi2: rsi(b.c, 2), rsi14: rsi(b.c, 14), adx14: adx(b.h, b.l, b.c, 14).adx, atr: atr(b.h, b.l, b.c, 14), hiPrev: rollingMax(b.h, Math.max(1, p.breakoutDays), false), volAvg: avgPrior(b.v, 20) };
   },
   prepareMarket(data: Dataset, p: SP): SM {
     // strategy 1's ranking, with the short-term SMAs for the trend filter
@@ -117,7 +129,9 @@ export const momentumSwing = swingStrategy<SP, SS>({
     const checks: Check[] = [...row.checks];
     if (!row.eligible) return { checks, entry: null, watch: null };
     checks.push({ label: `Momentum rank ${row.rank} of ${day.total} (top ${p.topRank} traded)`, pass: row.rank! <= p.topRank, kind: "setup" });
-    const t = trigger(s, p, b, i);
+    const niftyOk = marketCtx(ctx.data).indexAboveSma(ctx.d, 50);
+    if (p.niftyTrend) checks.push({ label: `NIFTY 50 above its 50-day SMA`, pass: niftyOk, kind: "setup" });
+    const t = trigger(s, p, b, i, niftyOk);
     const c = b.c[i], a = s.atr[i];
     const dipText = `dip turned up: RSI(2) ${fmt(t.dipRsi, 0)} in the last ${p.dipDays} candles, close ${fmt(c)} above the previous high ${fmt(b.h[i - 1])}`;
     const brkText = `close ${fmt(c)} above the ${p.breakoutDays}-day high ${fmt(s.hiPrev[i])} on ${fmt(b.v[i] / s.volAvg[i], 1)}× volume`;
@@ -125,7 +139,7 @@ export const momentumSwing = swingStrategy<SP, SS>({
     const what = t.dip && t.breakout ? `${dipText}; ${brkText}` : t.dip ? dipText : t.breakout ? brkText : "";
     checks.push({ label: fired(t) ? what.charAt(0).toUpperCase() + what.slice(1) : `Waiting for ${want}`, pass: fired(t), kind: "trigger" });
     let before = 0;
-    for (let k = 1; k <= p.cooldown && i - k >= 0; k++) if (fired(trigger(s, p, b, i - k))) { before = k; break; }
+    for (let k = 1; k <= p.cooldown && i - k >= 0; k++) if (fired(trigger(s, p, b, i - k, niftyOk))) { before = k; break; }
     if (p.cooldown > 0) checks.push({ label: before ? `Already signalled ${before} candle${before === 1 ? "" : "s"} ago (one alert per move)` : `First signal of this move (none in the ${p.cooldown} candles before)`, pass: !before, kind: "trigger" });
     const stopPct = ((p.stopAtr * a) / c) * 100;
     checks.push({ label: `Stop ${p.stopAtr} ATR = ${fmt(stopPct, 1)}% below the close (limit ${p.maxStopPct}%)`, pass: stopPct > 0 && stopPct <= p.maxStopPct, kind: "risk" });
@@ -168,3 +182,14 @@ export const momentumSwing = swingStrategy<SP, SS>({
     return hc - p.trailAtr * s.atr[i];
   },
 });
+
+/** A named version of the strategy: the same code with its own defaults (the original never changes). */
+const swingVariant = (id: string, name: string, summary: string, over: Partial<SP>) => ({ ...momentumSwing, id, name, summary, defaults: { ...MOMENTUM_SWING_DEFAULTS, ...over } });
+
+export const momentumSwingOriginal = swingVariant("swing-original", "Momentum swing – Original", momentumSwing.summary, {});
+export const momentumSwingImproved = swingVariant(
+  "swing-improved",
+  "Momentum swing – Improved",
+  "Two entries with extra filters. Pullback: RSI(2) at 20 or lower in the last 3 candles, then a close above the previous high, with RSI(14) above 50 and NIFTY 50 above its 50-day SMA. Breakout: a close above the 10-day high on 1.5× volume, with RSI(14) between 55 and 75, ADX(14) above 20 and NIFTY 50 above its 50-day SMA. Same stop, targets and exits as the original.",
+  { volMult: 1.5, dipRsi14Min: 50, brkRsiMin: 55, brkRsiMax: 75, brkAdxMin: 20, niftyTrend: true },
+);

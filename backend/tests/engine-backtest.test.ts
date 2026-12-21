@@ -57,9 +57,9 @@ const cfg = testConfig({ costs: { slippageBps: 10 }, risk: { regimeFilter: { ena
 const DATA = market();
 /** The synthetic market trades little, so the liquidity floor is switched off; other settings stay at their defaults. */
 const TEST_PARAMS: Record<string, Record<string, unknown>> = {
-  "multi-factor-momentum": { minTradedValueCr: 0, portfolioSize: 5, retainRank: 8 },
-  "momentum-swing": { minTradedValueCr: 0 },
-  "ema-cross": { minTradedValueCr: 0 },
+  "mfm-original": { minTradedValueCr: 0, portfolioSize: 5, retainRank: 8 },
+  "swing-original": { minTradedValueCr: 0 },
+  "ema-original": { minTradedValueCr: 0 },
 };
 
 describe("no look-ahead", () => {
@@ -79,8 +79,8 @@ describe("no look-ahead", () => {
     });
   }
 
-  it("every strategy produces at least one signal on the test market", () => {
-    for (const def of STRATEGIES) {
+  it("every original strategy produces at least one signal on the test market", () => {
+    for (const def of STRATEGIES.filter((d) => d.id.endsWith("-original"))) {
       const params = mergeParams(def, TEST_PARAMS[def.id]);
       const b = new Book(cfg, DATA, [{ def, params }], newBookState("x", 1_000_000), { journalLimit: 0, recordSignals: true });
       b.run(300, DATA.days.length - 1);
@@ -109,7 +109,7 @@ describe("metrics", () => {
 });
 
 describe("backtest runs", () => {
-  const def = STRATEGIES.find((s) => s.id === "multi-factor-momentum")!;
+  const def = STRATEGIES.find((s) => s.id === "mfm-original")!;
   const params = mergeParams(def, TEST_PARAMS[def.id]);
 
   it("runs a range and reports costs; open positions are marked to the last close", () => {

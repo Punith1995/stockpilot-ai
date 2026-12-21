@@ -322,7 +322,7 @@ export async function runScan(cfg: EngineConfig, data: Dataset, strategies: Scan
   };
 
   // ---- momentum ranking (also shown when the strategy is switched off, for the Stocks page)
-  const momInst = strategies.find((s) => s.def.id === "multi-factor-momentum");
+  const momInst = strategies.find((s) => s.def.id === "mfm-original");
   let rankRows: MomentumRow[] = [];
   let rankingTotal = 0;
   if (momInst) {

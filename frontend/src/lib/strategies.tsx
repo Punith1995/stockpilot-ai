@@ -1,12 +1,12 @@
-/** The three strategies as the app shows them: short names, colours, the ranking. */
+/** The six strategy configurations as the app shows them: short names, colours, the ranking. */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { Leaderboard, RankRow, ScanResponse, Strategy } from "../types";
 
-export const SHORT: Record<string, string> = { "multi-factor-momentum": "MOM", "momentum-swing": "MOM-S", "ema-cross": "CROSS" };
-export const COLOR: Record<string, string> = { "multi-factor-momentum": "#6E9BF5", "momentum-swing": "#B49CF5", "ema-cross": "#4FC3D9" };
-export const ORDER = ["multi-factor-momentum", "momentum-swing", "ema-cross"];
-export const HOLDING: Record<string, string> = { "multi-factor-momentum": "1 to 6 months", "momentum-swing": "2 to 10 trading days", "ema-cross": "2 weeks to 3 months" };
+export const SHORT: Record<string, string> = { "mfm-original": "MOM", "swing-original": "MOM-S", "ema-original": "CROSS", "mfm-improved": "MOM+", "swing-improved": "MOM-S+", "ema-improved": "TREND+" };
+export const COLOR: Record<string, string> = { "mfm-original": "#6E9BF5", "swing-original": "#B49CF5", "ema-original": "#4FC3D9", "mfm-improved": "#9DB8F8", "swing-improved": "#D2C4FA", "ema-improved": "#9CE3F0" };
+export const ORDER = ["mfm-original", "swing-original", "ema-original", "mfm-improved", "swing-improved", "ema-improved"];
+export const HOLDING: Record<string, string> = { "mfm-original": "1 to 6 months", "swing-original": "2 to 10 trading days", "ema-original": "2 weeks to 3 months", "mfm-improved": "1 to 6 months", "swing-improved": "2 to 10 trading days", "ema-improved": "2 weeks to 3 months" };
 
 export const useStrategies = () => useQuery({ queryKey: ["strategies"], queryFn: () => api<{ items: Strategy[]; note: string }>("/engine/strategies") });
 
@@ -57,7 +57,7 @@ export function rankOf(board: Leaderboard | null, id: string): RankRow | null {
 }
 
 export const STATUS_TEXT: Record<RankRow["status"], string> = {
-  top: "Top ranked", ranked: "Ranked", weak: "Weak out of sample", "too-few-trades": "Too few trades", "not-run": "Not run",
+  top: "Top ranked", ranked: "Ranked", unqualified: "UNQUALIFIED", "not-run": "Not run",
 };
 
 export function StrategyDot({ id, size = 8 }: { id: string; size?: number }) {

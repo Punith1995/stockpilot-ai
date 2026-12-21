@@ -356,7 +356,7 @@ export class Engine {
   /** The momentum row for one stock from the last scan (all numbers, also when it is not eligible). */
   momentumRow(symbol: string): (MomentumRow & { total: number }) | null {
     if (!this.scan || !this.scanData) return null;
-    const def = this.strategy("multi-factor-momentum");
+    const def = this.strategy("mfm-original");
     const params = this.params(def.id);
     const prep = this.scan.preps.get(def.id) ?? def.prepare(this.scanData, params);
     if (!this.scan.preps.has(def.id)) this.scan.preps.set(def.id, prep);
@@ -679,12 +679,15 @@ const isoDay = (iso: string) => {
   return Math.floor(ms / 86_400_000);
 };
 
-/** Strategies an older version of the app had, and the strategy that took their place. */
-const REPLACED_BY: Record<string, StrategyId> = { "trend-breakout": "momentum-swing", "ema-crossover": "momentum-swing", "trend-reversal": "momentum-swing", "ema-pullback": "ema-cross" };
+/**
+ * Strategies an older version of the app had. The six configurations replaced them with a reset: their
+ * saved switches and capital shares are dropped, not carried over, so no old strategy hands its share on.
+ */
+const REPLACED_BY: Record<string, StrategyId> = {};
 
 /**
- * A file from an older version may name strategies that no longer exist (e.g. ema-crossover): leave those
- * out, and give their share of capital to the strategy that replaced them, switched on, within 100% in all.
+ * A file from an older version may name strategies that no longer exist (e.g. multi-factor-momentum): leave
+ * those out. A configuration the file does not mention is switched off with no capital.
  */
 export function withoutRetiredStrategies(settings: unknown): unknown {
   if (!settings || typeof settings !== "object") return settings;
@@ -703,6 +706,8 @@ export function withoutRetiredStrategies(settings: unknown): unknown {
     }, 0);
     known[to] = { enabled: true, capitalPct: Math.max(0, Math.min(pct, 100 - others)) };
   }
+  // a strategy the file does not mention (an older version's file) starts switched off: no new capital is allocated by surprise
+  for (const id of STRATEGY_IDS) if (!(id in known)) known[id] = { enabled: false, capitalPct: 0 };
   return { ...s, strategyControl: known };
 }
 

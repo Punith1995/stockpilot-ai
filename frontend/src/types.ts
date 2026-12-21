@@ -19,7 +19,7 @@ export interface IndexQuote { name: string; last: number; change: number; change
 
 // ------------------------------------------------------------------ strategies, settings and backtests
 
-export type RankStatus = "top" | "ranked" | "weak" | "too-few-trades" | "not-run";
+export type RankStatus = "top" | "ranked" | "unqualified" | "not-run";
 export interface RankInfo { rank: number | null; status: RankStatus; score: number | null; why: string }
 
 export interface Strategy {

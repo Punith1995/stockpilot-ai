@@ -62,12 +62,15 @@ export const engineConfigSchema = z.object({
   }).default({}),
   universes: z.object({ large: z.boolean().default(true), mid: z.boolean().default(true), small: z.boolean().default(true) }).default({}),
   strategyControl: z.object({
-    "multi-factor-momentum": control(50),
-    "momentum-swing": control(25),
-    "ema-cross": control(25),
+    "mfm-original": control(20),
+    "swing-original": control(10),
+    "ema-original": control(20),
+    "mfm-improved": control(20),
+    "swing-improved": control(10),
+    "ema-improved": control(20),
   }).default({}),
   ranking: z.object({
-    minPositions: z.number().int().min(1).default(20), // fewer closed trades than this is too little evidence to rank
+    minPositions: z.number().int().min(1).default(100), // fewer closed trades than this is too little evidence to rank (spec: 100 where feasible)
     minYears: z.number().min(1).default(3),
     topCount: z.number().int().min(1).max(3).default(3),
   }).default({}),
@@ -78,7 +81,7 @@ export type EngineConfig = z.infer<typeof engineConfigSchema>;
 export type CostConfig = EngineConfig["costs"];
 export type RiskConfig = EngineConfig["risk"];
 export type StrategyId = keyof EngineConfig["strategyControl"];
-export const STRATEGY_IDS: StrategyId[] = ["multi-factor-momentum", "momentum-swing", "ema-cross"];
+export const STRATEGY_IDS: StrategyId[] = ["mfm-original", "swing-original", "ema-original", "mfm-improved", "swing-improved", "ema-improved"];
 
 export const CONFIG_URL = new URL("../../config/engine.json", import.meta.url);
 
@@ -126,7 +129,7 @@ export const settingsPatchSchema = z.object({
     ipftPerCrore: n(0, 100), stampBuyPct: n(0, 1), gstPct: n(0, 50), dpPerSell: n(0, 100), slippageBps: n(0, 200),
   }).partial().strict(),
   universes: z.object({ large: z.boolean(), mid: z.boolean(), small: z.boolean() }).partial().strict(),
-  strategyControl: z.object({ "multi-factor-momentum": ctlPatch, "momentum-swing": ctlPatch, "ema-cross": ctlPatch }).partial().strict(),
+  strategyControl: z.object({ "mfm-original": ctlPatch, "swing-original": ctlPatch, "ema-original": ctlPatch, "mfm-improved": ctlPatch, "swing-improved": ctlPatch, "ema-improved": ctlPatch }).partial().strict(),
   backtest: z.object({ riskFreePct: n(0, 20) }).partial().strict(),
 }).partial().strict();
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;

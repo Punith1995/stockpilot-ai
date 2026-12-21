@@ -14,15 +14,20 @@
  *  - Trend over: the 20 EMA crosses back below the 50 EMA, or the close falls below the 50 EMA: sell all.
  *  - Optional: a trailing stop after target 1, and a maximum holding period.
  */
-import { atr, avgPrior, crossedAbove, crossedBelow, ema, rsi, sma } from "../indicators.js";
+import { adx, atr, avgPrior, crossedAbove, crossedBelow, ema, rsi, sma } from "../indicators.js";
 import { membersOf, swingStrategy, type Evaluation, type StrategyCtx } from "../strategy.js";
 import type { Bars, Check } from "../types.js";
 import { fmt, marketCtx, relStrength, ret, tradedValueCr } from "./market.js";
 
 export const EMA_CROSS_DEFAULTS = {
-  window: 2, // the cross counts today or 1 candle ago
+  mode: "crossover", // "crossover": the 20 EMA crossed above the 50 EMA; "trend": EMA trend confirmation (state, first candle only)
+  window: 2, // crossover: the cross counts today or 1 candle ago
   closeAboveFast: true, // the close above the 20 EMA on the alert candle
   rsiMin: 50, // RSI(14) at least this; 0 = off
+  rsiMax: 100, // RSI(14) at most this (the trend version uses 55 to 70)
+  adxMin: 0, // ADX(14) above this; 0 = off (trend version: 20)
+  slowRisingDays: 0, // trend version: the 50 EMA rising over this many days; 0 = off (10)
+  niftyTrend: false, // NIFTY 50 above its 50-day SMA (trend version: on)
   trendFilter: "none", // "above200": also the close above the 200-day SMA
   leadersOnly: false, // also stronger than NIFTY 50 over 6 months
   volMult: 0, // volume at least this × the 20-day average; 0 = off
@@ -40,7 +45,7 @@ export const EMA_CROSS_DEFAULTS = {
 };
 type XP = typeof EMA_CROSS_DEFAULTS;
 
-interface XS { e20: Float64Array; e50: Float64Array; s200: Float64Array; atr: Float64Array; rsi: Float64Array; volAvg: Float64Array; tv: Float64Array }
+interface XS { e20: Float64Array; e50: Float64Array; s200: Float64Array; atr: Float64Array; rsi: Float64Array; adx14: Float64Array; volAvg: Float64Array; tv: Float64Array }
 
 /** Candles since the 20 EMA crossed above the 50 EMA (0 = today), within the window and still above; else −1. */
 export function crossAgo(fast: Float64Array, slow: Float64Array, i: number, window: number): number {
@@ -61,11 +66,18 @@ function dayIndexOf(ctx: StrategyCtx, day: number): number {
 /** Every condition for candle i. */
 function conditions(s: XS, p: XP, b: Bars, i: number, ctx: StrategyCtx) {
   const c = b.c[i], a = s.atr[i];
-  const ago = crossAgo(s.e20, s.e50, i, Math.max(1, p.window));
-  const cross: Check = { label: ago >= 0 ? `20 EMA crossed above the 50 EMA ${agoText(ago)} (${fmt(s.e20[i])} vs ${fmt(s.e50[i])})` : `No 20/50 EMA cross in the last ${p.window} candle${p.window === 1 ? "" : "s"} (20 EMA ${fmt(s.e20[i])}, 50 EMA ${fmt(s.e50[i])})`, pass: ago >= 0, kind: "trigger" };
+  const trend = p.mode === "trend";
+  const ago = trend ? (s.e20[i] > s.e50[i] ? 0 : -1) : crossAgo(s.e20, s.e50, i, Math.max(1, p.window));
+  const cross: Check = trend ? { label: `20 EMA above the 50 EMA (${fmt(s.e20[i])} vs ${fmt(s.e50[i])})`, pass: s.e20[i] > s.e50[i], kind: "trigger" } : { label: ago >= 0 ? `20 EMA crossed above the 50 EMA ${agoText(ago)} (${fmt(s.e20[i])} vs ${fmt(s.e50[i])})` : `No 20/50 EMA cross in the last ${p.window} candle${p.window === 1 ? "" : "s"} (20 EMA ${fmt(s.e20[i])}, 50 EMA ${fmt(s.e50[i])})`, pass: ago >= 0, kind: "trigger" };
   const filters: Check[] = [];
   if (p.closeAboveFast) filters.push({ label: `Close above the 20 EMA (${fmt(c)} vs ${fmt(s.e20[i])})`, pass: c > s.e20[i], kind: "setup" });
-  if (p.rsiMin > 0) filters.push({ label: `RSI(14) ${fmt(s.rsi[i], 1)} at ${p.rsiMin} or more`, pass: s.rsi[i] >= p.rsiMin, kind: "setup" });
+  if (p.rsiMin > 0 || p.rsiMax < 100) filters.push({ label: p.rsiMax < 100 ? `RSI(14) ${fmt(s.rsi[i], 1)} between ${p.rsiMin} and ${p.rsiMax}` : `RSI(14) ${fmt(s.rsi[i], 1)} at ${p.rsiMin} or more`, pass: s.rsi[i] >= p.rsiMin && s.rsi[i] <= p.rsiMax, kind: "setup" });
+  if (p.slowRisingDays > 0) {
+    const up = i >= p.slowRisingDays && s.e50[i] > s.e50[i - p.slowRisingDays];
+    filters.push({ label: `50 EMA rising over ${p.slowRisingDays} days (${fmt(s.e50[i])} vs ${fmt(s.e50[i - p.slowRisingDays] ?? NaN)})`, pass: up, kind: "setup" });
+  }
+  if (p.adxMin > 0) filters.push({ label: `ADX(14) ${fmt(s.adx14[i], 1)} above ${p.adxMin}`, pass: s.adx14[i] > p.adxMin, kind: "setup" });
+  if (p.niftyTrend) filters.push({ label: `NIFTY 50 above its 50-day SMA`, pass: marketCtx(ctx.data).indexAboveSma(ctx.d, 50), kind: "setup" });
   if (p.trendFilter === "above200") filters.push({ label: `Close above the 200-day SMA (${fmt(s.s200[i])})`, pass: c > s.s200[i], kind: "setup" });
   if (p.leadersOnly) {
     const d = b.day[i] === ctx.day ? ctx.d : dayIndexOf(ctx, b.day[i]);
@@ -82,11 +94,11 @@ function conditions(s: XS, p: XP, b: Bars, i: number, ctx: StrategyCtx) {
 const fires = (s: XS, p: XP, b: Bars, i: number, ctx: StrategyCtx) => i >= 1 && conditions(s, p, b, i, ctx).all.every((k) => k.pass);
 
 export const emaCross = swingStrategy<XP, XS>({
-  id: "ema-cross",
-  name: "EMA 20/50 crossover",
+  id: "ema-original",
+  name: "EMA 20/50 crossover – Original",
   summary: "Buy alert when the 20 EMA crosses above the 50 EMA, today or 1 candle ago, with the close above the 20 EMA and RSI at 50 or more. One alert per cross. Sell: stop 2 ATR below entry (max 8%); target 1 at 2× the risk (sell half, stop to breakeven), target 2 at 3× the risk (sell the rest); sell everything when the 20 EMA crosses back below the 50 EMA or the close falls below the 50 EMA.",
   defaults: EMA_CROSS_DEFAULTS,
-  choices: { trendFilter: ["none", "above200"] },
+  choices: { trendFilter: ["none", "above200"], mode: ["crossover", "trend"] },
   scenarios: [
     { name: "Cross today only", params: { window: 1 } },
     { name: "Also above the 200-day SMA", params: { trendFilter: "above200" } },
@@ -105,7 +117,7 @@ export const emaCross = swingStrategy<XP, XS>({
   alertWindow: (p) => Math.max(1, p.window),
 }, {
   prepareSymbol(b: Bars): XS {
-    return { e20: ema(b.c, 20), e50: ema(b.c, 50), s200: sma(b.c, 200), atr: atr(b.h, b.l, b.c, 14), rsi: rsi(b.c, 14), volAvg: avgPrior(b.v, 20), tv: tradedValueCr(b, 20) };
+    return { e20: ema(b.c, 20), e50: ema(b.c, 50), s200: sma(b.c, 200), atr: atr(b.h, b.l, b.c, 14), rsi: rsi(b.c, 14), adx14: adx(b.h, b.l, b.c, 14).adx, volAvg: avgPrior(b.v, 20), tv: tradedValueCr(b, 20) };
   },
   candidates: (ctx) => membersOf(ctx, ["selected"]),
   evaluate(s, { b, i, ctx }): Evaluation {
@@ -121,16 +133,16 @@ export const emaCross = swingStrategy<XP, XS>({
       return {
         checks: k.all, watch: null, score,
         entry: {
-          reason: `20 EMA crossed above the 50 EMA ${agoText(k.ago)}; sell half near ${fmt(t1)} (target 1)${t2 != null ? `, the rest near ${fmt(t2)} (target 2)` : ""}, stop ${fmt(c - risk)} (levels from the next open)`,
+          reason: `${p.mode === "trend" ? "EMA trend confirmed: 20 EMA above the 50 EMA, 50 EMA rising" : `20 EMA crossed above the 50 EMA ${agoText(k.ago)}`}; sell half near ${fmt(t1)} (target 1)${t2 != null ? `, the rest near ${fmt(t2)} (target 2)` : ""}, stop ${fmt(c - risk)} (levels from the next open)`,
           stop: { atr: a, atrMult: p.stopAtr },
           target: { r: p.target1R, fraction: p.partialFraction, breakeven: true, ...(p.target2R > 0 ? { secondR: p.target2R } : {}) },
           maxHoldDays: p.maxHoldDays > 0 ? p.maxHoldDays : undefined,
-          tag: "20/50 cross", rank: score, checks: k.all,
+          tag: p.mode === "trend" ? "EMA trend" : "20/50 cross", rank: score, checks: k.all,
         },
       };
     }
     if (failed.every((x) => x.kind === "risk")) return { checks: k.all, entry: null, score, watch: `cross rejected: ${failed[0].label.toLowerCase()}` };
-    if (!k.cross.pass && i >= 1 && s.e20[i] < s.e50[i] && s.e20[i] - s.e20[i - 1] > s.e50[i] - s.e50[i - 1]) {
+    if (p.mode !== "trend" && !k.cross.pass && i >= 1 && s.e20[i] < s.e50[i] && s.e20[i] - s.e20[i - 1] > s.e50[i] - s.e50[i - 1]) {
       const gap = ((s.e50[i] - s.e20[i]) / s.e50[i]) * 100;
       if (gap <= p.nearPct) return { checks: k.all, entry: null, score, watch: `20 EMA is ${fmt(gap, 2)}% below the 50 EMA and closing in: a cross may come in the next candles` };
     }
@@ -150,3 +162,12 @@ export const emaCross = swingStrategy<XP, XS>({
     return hc - p.trailAtr * s.atr[i];
   },
 });
+
+/** The improved version: the same stop, target and exit code, entered on the EMA trend instead of the cross. */
+export const emaTrendImproved = {
+  ...emaCross,
+  id: "ema-improved",
+  name: "EMA trend confirmation – Improved",
+  summary: "Buy when the 20 EMA is above the 50 EMA, the 50 EMA is rising over 10 days, the close is above the 20 EMA, RSI(14) is between 55 and 70, ADX(14) is above 20, volume is at least 1.3× the 20-day average, traded value is at least ₹5 crore and NIFTY 50 is above its 50-day SMA. One alert, on the first candle where all of these hold. Stop 2 ATR (max 8%); half at 2R, the rest at 3R; sell when the 20 EMA crosses below the 50 EMA or the close falls below the 50 EMA.",
+  defaults: { ...EMA_CROSS_DEFAULTS, mode: "trend", rsiMin: 55, rsiMax: 70, adxMin: 20, slowRisingDays: 10, volMult: 1.3, niftyTrend: true },
+};
