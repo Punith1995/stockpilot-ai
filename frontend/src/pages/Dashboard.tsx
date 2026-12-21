@@ -24,7 +24,7 @@ export function Dashboard() {
   return (
     <div>
       <PageTitle title="Dashboard">
-        {res ? <>Scanned {fmt.when(res.finishedAt)} IST, with signals from the close of {fmt.date(res.lastDate)}. Buy at the next open with the stop and targets shown; place trades in your broker app.</> : "Log in to Kite, then scan to see alerts from the three strategies."}
+        {res ? <>Scanned {fmt.when(res.finishedAt)} IST, with {res.liveAsOf ? <>today's live candles from {fmt.when(res.liveAsOf)} IST</> : <>signals from the close of {fmt.date(res.lastDate)}</>}. Buy at the next open with the stop and targets shown; place trades in your broker app.</> : "Log in to Kite, then scan to see alerts from the three strategies."}
       </PageTitle>
       <AdminNote />
 

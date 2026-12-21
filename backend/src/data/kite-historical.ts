@@ -98,6 +98,9 @@ export function parseIndices(csv: string): Instrument[] {
     .filter((i) => Number.isFinite(i.token) && i.symbol.length > 0);
 }
 
+/** Today's figures for one stock from Kite's full quote. */
+export interface LiveFull { last: number; open: number; high: number; low: number; prevClose: number; volume: number }
+
 export class KiteHistorical {
   private bysymbol = new Map<string, Instrument>();
   private indexBySymbol = new Map<string, Instrument>();
@@ -165,6 +168,30 @@ export class KiteHistorical {
     }
     const byTime = new Map(all.map((c) => [c.time, c]));
     return { candles: [...byTime.values()].sort((a, b) => a.time - b.time), skipped, requests: windows.length };
+  }
+
+  /**
+   * Full quote from Kite's /quote endpoint (up to 500 instruments per request), for building today's live candle during a
+   * scan. Field names are as published in Kite's docs and could not be checked against the live API from the build sandbox.
+   */
+  async fetchFullQuotes(apiKey: string, accessToken: string, keys: string[]): Promise<Record<string, LiveFull>> {
+    const out: Record<string, LiveFull> = {};
+    for (let i = 0; i < keys.length; i += 500) {
+      const batch = keys.slice(i, i + 500);
+      await this.quoteLimiter.wait();
+      const qs = batch.map((k) => `i=${encodeURIComponent(k)}`).join("&");
+      const res = await fetch(`https://api.kite.trade/quote?${qs}`, { headers: { "X-Kite-Version": "3", Authorization: `token ${apiKey}:${accessToken}` }, signal: AbortSignal.timeout(10_000) });
+      if (res.status === 403) throw Object.assign(new Error("Kite session expired"), { code: "SESSION_EXPIRED" });
+      if (!res.ok) throw new Error(`Quote request failed (${res.status})`);
+      const json = (await res.json()) as { data?: Record<string, { last_price?: number; volume?: number; ohlc?: { open?: number; high?: number; low?: number; close?: number } }> };
+      for (const k of batch) {
+        const q = json.data?.[k], o = q?.ohlc;
+        if (q && o && Number.isFinite(q.last_price) && Number.isFinite(o.open) && Number.isFinite(o.high) && Number.isFinite(o.low) && Number.isFinite(o.close)) {
+          out[k] = { last: q.last_price!, open: o.open!, high: o.high!, low: o.low!, prevClose: o.close!, volume: Number.isFinite(q.volume) ? q.volume! : 0 };
+        }
+      }
+    }
+    return out;
   }
 
   /** Kite's quote endpoints allow about 1 request per second, and up to 1000 instruments per request on /quote/ohlc. */

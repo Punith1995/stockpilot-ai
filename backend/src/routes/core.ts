@@ -8,7 +8,7 @@ import type { Env } from "../config/env.js";
 import type { KiteService } from "../broker/kite.js";
 import type { KiteData } from "../data/kite-data.js";
 import type { IndexLists } from "../signals/index-lists.js";
-import { istParts } from "../domain/candles.js";
+import { marketOpen } from "../engine/market-hours.js";
 import { recentErrors } from "../utils/recent-errors.js";
 import { requireAdmin } from "./middleware.js";
 
@@ -16,10 +16,7 @@ export interface CoreDeps { env: Env; kite: KiteService; kiteData: KiteData; lis
 
 const startedAt = new Date().toISOString();
 
-export function marketOpen(now = Date.now()): boolean {
-  const p = istParts(now);
-  return p.weekday >= 1 && p.weekday <= 5 && p.minutes >= 555 && p.minutes < 930;
-}
+export { marketOpen };
 
 export function createCoreRouter({ env, kite, kiteData, lists }: CoreDeps): Router {
   const r = Router();
