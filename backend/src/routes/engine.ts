@@ -186,6 +186,32 @@ export function createEngineRouter({ env, engine, kiteData }: { env: Env; engine
     } catch (e) { next(e); }
   });
 
+  /** Today's watchlist, with each stock's row from the last scan when there is one. */
+  r.get("/engine/watchlist", (_req, res) => {
+    const symbols = engine.watchlist.list();
+    const scan = engine.scan;
+    const rows = scan ? scan.stocks.filter((s) => symbols.includes(s.symbol)) : [];
+    res.json({ symbols, rows, scannedAt: scan?.finishedAt ?? null });
+  });
+
+  r.post("/engine/watchlist", (req, res, next) => {
+    try {
+      const sym = typeof req.body?.symbol === "string" ? req.body.symbol.trim().toUpperCase() : "";
+      if (!symbolParam.safeParse(sym).success) throw new AppError(400, "BAD_SYMBOL", "Use an NSE symbol, such as TENNIND");
+      engine.watchlist.add(sym);
+      res.json({ symbols: engine.watchlist.list() });
+    } catch (e) { next(e); }
+  });
+
+  r.delete("/engine/watchlist/:symbol", (req, res, next) => {
+    try {
+      const sym = String(req.params.symbol).toUpperCase();
+      if (!symbolParam.safeParse(sym).success) throw new AppError(400, "BAD_SYMBOL", "Use an NSE symbol, such as TENNIND");
+      engine.watchlist.remove(sym);
+      res.json({ symbols: engine.watchlist.list() });
+    } catch (e) { next(e); }
+  });
+
   r.get("/engine/signals.csv", (_req, res, next) => {
     try {
       const s = engine.scan;

@@ -122,6 +122,8 @@ export interface StockRow extends StockTag {
   rsNifty: number | null; rsPercentile: number | null; momentumRank: number | null; momentumScore: number | null;
   strategies: { strategyId: string; status: StrategyStatus; passed: number; total: number }[];
 }
+/** Today's watchlist, with each stock's row from the last scan when there is one. */
+export interface WatchlistView { symbols: string[]; rows: StockRow[]; scannedAt: string | null }
 export interface ScanJob { id: string; status: "running" | "done" | "failed"; progress: string; groups: Group[]; startedAt: string; finishedAt: string | null; error: string | null }
 export interface ScanResult {
   /** When the scan used live candles for today (set only when the market was open at the scan). */
