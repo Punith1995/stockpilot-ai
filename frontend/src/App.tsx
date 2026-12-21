@@ -5,6 +5,7 @@ import { Signals } from "./pages/Signals";
 import { Charts } from "./pages/Charts";
 import { Backtest } from "./pages/Backtest";
 import { Stocks } from "./pages/Stocks";
+import { Watchlist } from "./pages/Watchlist";
 import { Settings } from "./pages/Settings";
 
 export default function App() {
@@ -17,6 +18,7 @@ export default function App() {
         <Route path="charts" element={<Charts />} />
         <Route path="backtest" element={<Backtest />} />
         <Route path="stocks" element={<Stocks />} />
+        <Route path="watchlist" element={<Watchlist />} />
         <Route path="settings" element={<Settings />} />
         {/* old addresses */}
         <Route path="alerts" element={<Navigate to="/signals" replace />} />

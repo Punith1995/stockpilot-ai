@@ -9,6 +9,7 @@ import { Chip, Empty, Figure, PageTitle, Panel, Seg, Select, fmt, tone } from ".
 import { Icon } from "../components/Icon";
 import { SymbolSearch } from "../components/SymbolSearch";
 import { SignalCard } from "../components/SignalCard";
+import { WatchButton } from "../components/WatchButton";
 import { COLORS, PriceChart } from "../components/PriceChart";
 import type { ChartData, Check, Group, StockReport, StockRow, StrategyStatus } from "../types";
 
@@ -49,7 +50,7 @@ function Report({ symbol, onClose }: { symbol: string; onClose: () => void }) {
   return (
     <Panel className="mb-4"
       title={<span className="flex flex-wrap items-baseline gap-x-3"><span className="wide text-xl font-bold tracking-tight">{symbol}</span>{lp ? <span className="tnum text-sm font-normal">{fmt.inr(lp.last)} <span className={tone(lp.changePct)}>{fmt.pct(lp.changePct)}</span> <span className="text-xs text-dim">{live.data?.marketOpen ? "live" : "last price"}</span></span> : t && <span className="tnum text-sm font-normal">{fmt.inr(t.close)} <span className={tone(t.changePct)}>{fmt.pct(t.changePct)}</span></span>}</span>}
-      aside={<span className="flex flex-wrap items-center gap-3">{r?.name && <span>{r.name}</span>}{r?.sector && <span>{r.sector}</span>}<Link to={`/charts?symbol=${symbol}`} className="text-gold underline">Full chart</Link><button type="button" aria-label="Close" onClick={onClose}><Icon name="x" size={16} /></button></span>}>
+      aside={<span className="flex flex-wrap items-center gap-3">{r?.name && <span>{r.name}</span>}{r?.sector && <span>{r.sector}</span>}<WatchButton symbol={symbol} /><Link to={`/charts?symbol=${symbol}`} className="text-gold underline">Full chart</Link><button type="button" aria-label="Close" onClick={onClose}><Icon name="x" size={16} /></button></span>}>
       {q.isLoading ? <p className="py-10 text-sm text-muted">Loading {symbol}…</p> : <ErrorLine error={q.error} />}
       {r && (
         <div className="flex flex-col gap-6">

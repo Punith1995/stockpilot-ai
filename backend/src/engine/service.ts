@@ -15,6 +15,7 @@ import { HistoryStore, type HistorySource } from "./data/history.js";
 import { buildDataset } from "./data/dataset.js";
 import { barsFromCandles, barsToCandles, dayToIso, istDay } from "./data/bars.js";
 import { marketOpen } from "./market-hours.js";
+import { Watchlist } from "./watchlist.js";
 import { withTodayCandle } from "./live.js";
 import type { LiveFull } from "../data/kite-historical.js";
 import { benchmarkFor, inOutSample, rangeFor, readiness, runRangeAsync, sensitivity, walkForward, type Benchmark, type RunResult, type ScenarioRow, type SplitResult, type WalkForward } from "./backtest/run.js";
@@ -89,6 +90,7 @@ export class Engine {
   private jobSeq = 0;
   scanJob: ScanJob | null = null;
   scan: (ScanResult & { finishedAt: string; groups: Group[]; liveAsOf: string | null }) | null = null;
+  readonly watchlist = new Watchlist();
   private scanData: Dataset | null = null;
   compare: CompareResult | null = null;
 

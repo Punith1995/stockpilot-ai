@@ -7,6 +7,7 @@ import { ORDER, SHORT, StrategyDot } from "../lib/strategies";
 import { Chip, Empty, PageTitle, Panel, Seg, Select, fmt, tone } from "../components/ui";
 import { ErrorLine } from "../components/AdminNote";
 import { SymbolSearch } from "../components/SymbolSearch";
+import { WatchButton } from "../components/WatchButton";
 import { COLORS, PaneChart, PriceChart, type Line, type Pane, type PriceLevel } from "../components/PriceChart";
 import { OVERLAYS, type Overlay } from "../components/overlays";
 import type { LogicalRange } from "lightweight-charts";
@@ -86,7 +87,7 @@ export function Charts() {
         title={<span className="flex flex-wrap items-baseline gap-x-3 gap-y-1"><span className="wide text-xl font-bold tracking-tight">{symbol}</span>
           {lp ? <span className="tnum text-sm font-normal">{fmt.inr(lp.last)} <span className={tone(lp.changePct)}>{fmt.pct(lp.changePct)}</span> <span className="text-xs text-dim">{live.data?.marketOpen ? "live" : "last price"}</span></span>
             : last && <span className="tnum text-sm font-normal">{fmt.inr(last.close)} <span className={tone(chg)}>{fmt.pct(chg)}</span> <span className="text-xs text-dim">scan close</span></span>}</span>}
-        aside={d && <span className="flex flex-wrap gap-2">{d.name && <span>{d.name}</span>}{d.sector && <span>{d.sector}</span>}<Link to={`/stocks?symbol=${symbol}`} className="text-gold underline">Stock page</Link></span>}
+        aside={d && <span className="flex flex-wrap gap-2">{d.name && <span>{d.name}</span>}{d.sector && <span>{d.sector}</span>}<WatchButton symbol={symbol} /><Link to={`/stocks?symbol=${symbol}`} className="text-gold underline">Stock page</Link></span>}
       >
         {q.isLoading ? <p className="py-24 text-center text-sm text-muted">Loading candles…</p> : !d ? <Empty>Type an NSE symbol above. Charts need Kite to be connected.</Empty> : (
           <>
