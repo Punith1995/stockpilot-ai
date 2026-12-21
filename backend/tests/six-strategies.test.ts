@@ -39,3 +39,21 @@ describe("six configurations", () => {
     expect(marketCtx(falling).indexAboveSma(falling.days.length - 1, 50)).toBe(false);
   });
 });
+
+import { fundamentalScore } from "../src/engine/analysis.js";
+describe("fundamentals rating", () => {
+  const row = (over: Record<string, unknown>) => ({ symbol: "A", published: 1, fiscalYear: 2026, roe: null, debtToEquity: null, operatingCashFlow: null, epsTtm: null, revenue: null, netProfit: null, ...over });
+  it("rates a single-year file on the checks it can make (ROE, debt, earnings yield)", () => {
+    const s = fundamentalScore([row({ roe: 20, debtToEquity: 0.5, epsTtm: 10 })], 100)!;
+    expect(s.known).toBe(3);
+    expect(s.score).toBe(3);
+    expect(s.label).toBe("Strong");
+  });
+  it("keeps the full seven-check rating unchanged", () => {
+    const rows = [row({ fiscalYear: 2026, roe: 20, debtToEquity: 0.5, operatingCashFlow: 5, epsTtm: 10, revenue: 200, netProfit: 40 }), row({ fiscalYear: 2025, revenue: 100, netProfit: 20, epsTtm: 5 })];
+    const s = fundamentalScore(rows, 100)!;
+    expect(s.known).toBe(7);
+    expect(s.score).toBe(7);
+    expect(s.label).toBe("Strong");
+  });
+});

@@ -109,7 +109,10 @@ export function fundamentalScore(rows: FundamentalRow[], price: number): FundSco
   ];
   const known = checks.filter((c) => c.pass != null).length;
   const score = checks.filter((c) => c.pass).length;
-  return { score, max: checks.length, known, asOf: cur.published, checks, label: known < 4 ? "Not enough data" : score >= 5 ? "Strong" : score >= 3 ? "Moderate" : "Weak" };
+  // rated on the share of known checks passed (7 of 7 known: 5 or more Strong, 3 or more Moderate), so a file
+  // with only some columns (no growth, no cash flow) still gets a rating from the checks it can make
+  const share = known ? score / known : 0;
+  return { score, max: checks.length, known, asOf: cur.published, checks, label: known < 3 ? "Not enough data" : share >= 5 / 7 ? "Strong" : share >= 3 / 7 ? "Moderate" : "Weak" };
 }
 
 export function fundamentalsFor(table: FundamentalsTable | null, symbol: string, price: number, today = istDay(Date.now())): FundScore | null {
