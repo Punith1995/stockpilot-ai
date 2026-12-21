@@ -6,7 +6,7 @@ import type { Env } from "../config/env.js";
 import type { KiteService } from "../broker/kite.js";
 import type { Candle } from "../domain/candles.js";
 import { AppError } from "../utils/errors.js";
-import type { KiteHistorical } from "./kite-historical.js";
+import type { KiteHistorical, LiveFull } from "./kite-historical.js";
 
 /** Indices shown in the top bar, with their Kite quote keys. */
 export const TOP_INDICES = [
@@ -69,6 +69,16 @@ export class KiteData {
       if (!v || !v.prevClose) return [];
       return [{ name: i.name, last: v.last, change: Math.round((v.last - v.prevClose) * 100) / 100, changePct: Math.round(((v.last - v.prevClose) / v.prevClose) * 10000) / 100 }];
     });
+  }
+
+  /** Today's open, high, low, last price and volume for NSE stocks (and the index), keyed by symbol. */
+  async liveSnapshot(symbols: string[]): Promise<Record<string, LiveFull>> {
+    if (!symbols.length) return {};
+    const keys = [...new Set(symbols)].map((s) => `NSE:${s}`);
+    const q = await this.call((k, t) => this.hist.fetchFullQuotes(k, t, keys));
+    const out: Record<string, LiveFull> = {};
+    for (const s of symbols) { const v = q[`NSE:${s}`]; if (v) out[s] = v; }
+    return out;
   }
 
   /** Last price and previous close for NSE stocks, keyed by symbol. Keys Kite does not return are left out. */

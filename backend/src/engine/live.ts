@@ -7,6 +7,10 @@
  * already run away, so do not chase it. An open alert position gets its stop and targets checked the same way.
  */
 
+import { barsFromCandles, dayToMs, mergeBars } from "./data/bars.js";
+import type { LiveFull } from "../data/kite-historical.js";
+import type { Bars } from "./types.js";
+
 export type LiveAlert = "AT_BUY" | "ABOVE_BUY" | "STOP_HIT" | "TARGET_1" | "TARGET_2";
 
 /** A buy alert counts as "at the buy level" while the live price is at most this far above the buy level. */
@@ -17,6 +21,16 @@ export interface LivePrice { last: number; prevClose: number; changePct: number 
 export interface LiveAlertRow { key: string; symbol: string; kind: "BUY" | "POSITION"; last: number; changePct: number; alert: LiveAlert | null }
 
 export interface LevelsIn { entry?: number | null; stop: number | null; target1: number | null; target2: number | null }
+
+/**
+ * Today's candle from a live quote, merged into the stock's bars (it replaces today's candle if there is one). Null while
+ * today has no trade yet (Kite reports a zero open), so the scan then uses the last closed candle.
+ */
+export function withTodayCandle(bars: Bars | undefined, symbol: string, today: number, q: LiveFull): Bars | null {
+  if (!(q.open > 0 && q.last > 0)) return null;
+  const candle = barsFromCandles(symbol, [{ time: dayToMs(today), open: q.open, high: Math.max(q.high, q.last), low: Math.min(q.low, q.last), close: q.last, volume: q.volume }]);
+  return bars ? mergeBars(bars, candle) : candle;
+}
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 

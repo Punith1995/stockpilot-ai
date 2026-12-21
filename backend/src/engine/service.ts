@@ -14,6 +14,9 @@ import { parsePriceCsv, priceCsvBlocks } from "./data/price-csv.js";
 import { HistoryStore, type HistorySource } from "./data/history.js";
 import { buildDataset } from "./data/dataset.js";
 import { barsFromCandles, barsToCandles, dayToIso, istDay } from "./data/bars.js";
+import { marketOpen } from "./market-hours.js";
+import { withTodayCandle } from "./live.js";
+import type { LiveFull } from "../data/kite-historical.js";
 import { benchmarkFor, inOutSample, rangeFor, readiness, runRangeAsync, sensitivity, walkForward, type Benchmark, type RunResult, type ScenarioRow, type SplitResult, type WalkForward } from "./backtest/run.js";
 import { configParams, mergeParams, STRATEGIES, strategyById } from "./strategies/index.js";
 import { rankStrategies, type CompareRow, type RankRow } from "./leaderboard.js";
@@ -85,7 +88,7 @@ export class Engine {
   private jobs: Job<unknown>[] = [];
   private jobSeq = 0;
   scanJob: ScanJob | null = null;
-  scan: (ScanResult & { finishedAt: string; groups: Group[] }) | null = null;
+  scan: (ScanResult & { finishedAt: string; groups: Group[]; liveAsOf: string | null }) | null = null;
   private scanData: Dataset | null = null;
   compare: CompareResult | null = null;
 
@@ -263,15 +266,26 @@ export class Engine {
   }
 
   /** Prices in memory as a Dataset. With `symbols`, the strategies trade only those stocks. */
-  dataset(groups: Group[] = this.enabledGroups(), symbols?: string[]): Dataset {
+  dataset(groups: Group[] = this.enabledGroups(), symbols?: string[], live?: { today: number; quotes: Record<string, LiveFull> }): Dataset {
     if (!this.history.index || this.history.index.length < 50 || this.history.size === 0) {
       throw new AppError(409, "NO_HISTORY", "No price history yet. Run a scan on the Signals page, or load history on the Backtest page (needs a Kite login).");
     }
     const warnings: string[] = [];
     const gaps = this.history.status(this.current.data.suspectGapPct).suspectGapCount;
     if (gaps) warnings.push(`${gaps} one-day moves over ${this.current.data.suspectGapPct}% look like splits or bonuses Kite has not adjusted. Check them in Settings.`);
+    // Live candles go into a copy: the saved history keeps only closed days.
+    const bars = new Map(this.history.bars());
+    let index = this.history.index;
+    if (live) {
+      for (const [sym, q] of Object.entries(live.quotes)) {
+        if (sym === this.current.data.indexName) { index = withTodayCandle(index ?? undefined, sym, live.today, q) ?? index; continue; }
+        if (!bars.has(sym)) continue;
+        const b = withTodayCandle(bars.get(sym), sym, live.today, q);
+        if (b) bars.set(sym, b);
+      }
+    }
     return buildDataset({
-      bars: this.history.bars(), index: this.history.index, universe: symbols?.length ? this.universeOf(symbols) : this.universe(groups),
+      bars, index: index!, universe: symbols?.length ? this.universeOf(symbols) : this.universe(groups),
       sectors: this.lists.sectorMap(), etfs: this.current.data.etfs, fundamentals: this.fundamentals, results: null, warnings,
     });
   }
@@ -296,7 +310,7 @@ export class Engine {
     return this.enabledStrategies().map((def) => ({ def, params: this.params(def.id), capitalShare: this.capitalShare(def.id) }));
   }
 
-  startScan(): ScanJob {
+  startScan(liveFetch?: (symbols: string[]) => Promise<Record<string, LiveFull>>): ScanJob {
     if (this.scanJob?.status === "running") return this.scanJob;
     this.requireLists();
     if (!this.source?.connected) throw new AppError(409, "NOT_CONNECTED", "Log in to Kite first (Settings).");
@@ -312,12 +326,17 @@ export class Engine {
           await new Promise((r) => setTimeout(r, 500));
         }
         if (load.status === "failed") throw new Error(load.error ?? "Price download failed");
+        let live: { today: number; quotes: Record<string, LiveFull> } | undefined;
+        if (liveFetch && marketOpen()) {
+          job.progress = "fetching live prices";
+          live = { today: istDay(Date.now()), quotes: await liveFetch([...this.allSymbols(groups), this.current.data.indexName]) };
+        }
         job.progress = "checking the strategies";
         await tick();
-        const data = this.dataset(groups);
+        const data = this.dataset(groups, undefined, live);
         const rows = this.lists.symbolsFor(groups).map((x) => x.symbol);
         const res = await runScan(this.current, data, this.scanInputs(), rows, (text) => { job.progress = text; });
-        this.scan = { ...res, finishedAt: new Date().toISOString(), groups };
+        this.scan = { ...res, finishedAt: new Date().toISOString(), groups, liveAsOf: live ? new Date().toISOString() : null };
         this.scanData = data;
         job.status = "done";
         if (load.failed.length) job.error = `${load.failed.length} stocks could not be loaded: ${load.failed.slice(0, 10).join(", ")}${load.failed.length > 10 ? "…" : ""}`;

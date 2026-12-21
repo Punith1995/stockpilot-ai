@@ -136,7 +136,7 @@ export function createEngineRouter({ env, engine, kiteData }: { env: Env; engine
   // ------------------------------------------------------------------ scan and signals
 
   r.post("/engine/scan", admin, (_req, res, next) => {
-    try { res.status(202).json(engine.startScan()); } catch (e) { next(e); }
+    try { res.status(202).json(engine.startScan((syms) => kiteData.liveSnapshot(syms))); } catch (e) { next(e); }
   });
 
   /** Older signals go without their full checklist, to keep the response small (the CSV has everything). */

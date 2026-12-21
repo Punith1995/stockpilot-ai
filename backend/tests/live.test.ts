@@ -60,3 +60,38 @@ describe("buildLiveAlerts", () => {
     expect(rows["pos:ema-cross|BBB"]).toMatchObject({ kind: "POSITION", alert: "STOP_HIT" });
   });
 });
+
+import { withTodayCandle } from "../src/engine/live.js";
+import { barsFromCandles, dayToMs } from "../src/engine/data/bars.js";
+
+describe("withTodayCandle", () => {
+  const day0 = 20000;
+  const hist = barsFromCandles("AAA", [
+    { time: dayToMs(day0 - 1), open: 90, high: 92, low: 89, close: 91, volume: 1 },
+    { time: dayToMs(day0), open: 95, high: 99, low: 94, close: 98, volume: 1 },
+  ]);
+  const q = { last: 101, open: 97, high: 102, low: 96, prevClose: 98, volume: 500 };
+
+  it("adds a candle for today after the last closed day", () => {
+    const b = withTodayCandle(hist, "AAA", day0 + 1, q)!;
+    expect(b.length).toBe(3);
+    expect(b.c[2]).toBe(101);
+    expect(b.v[2]).toBe(500);
+  });
+
+  it("replaces today's candle when it is already there, without adding a day", () => {
+    const b = withTodayCandle(hist, "AAA", day0, q)!;
+    expect(b.length).toBe(2);
+    expect(b.c[1]).toBe(101);
+    expect(b.h[1]).toBe(102);
+    expect(b.l[1]).toBe(96);
+  });
+
+  it("does nothing before today has a trade", () => {
+    expect(withTodayCandle(hist, "AAA", day0 + 1, { ...q, open: 0 })).toBeNull();
+  });
+
+  it("starts a stock with no history from today's candle", () => {
+    expect(withTodayCandle(undefined, "NEW", day0, q)!.length).toBe(1);
+  });
+});

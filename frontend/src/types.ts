@@ -124,6 +124,8 @@ export interface StockRow extends StockTag {
 }
 export interface ScanJob { id: string; status: "running" | "done" | "failed"; progress: string; groups: Group[]; startedAt: string; finishedAt: string | null; error: string | null }
 export interface ScanResult {
+  /** When the scan used live candles for today (set only when the market was open at the scan). */
+  liveAsOf?: string | null;
   finishedAt: string; groups: Group[]; lastDate: string; lookback: number; regime: Regime | null;
   strategies: { id: string; name: string; number: number; capitalShare: number }[];
   /** positions: open trades from the alerts; portfolioPositions: the portfolio within your limits. */
