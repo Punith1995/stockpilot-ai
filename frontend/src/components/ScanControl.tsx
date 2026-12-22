@@ -40,10 +40,10 @@ function AlertCounts({ signals }: { signals: { strategyId: string; type: string;
     <div className="mt-2 space-y-0.5 text-xs">
       {ORDER.map((id, k) => {
         const buys = fresh.filter((s) => s.strategyId === id && s.type === "BUY").length;
-        const shorts = fresh.filter((s) => s.strategyId === id && s.type === "WATCH" && s.reason.startsWith("SHORT alert")).length;
+        const shorts = fresh.filter((s) => s.strategyId === id && s.type === "WATCH" && s.reason.startsWith("SELL alert")).length;
         return (
           <p key={id} className={buys || shorts ? "text-fg" : "text-muted"}>
-            {k + 1}. {SHORT[id] ?? id}: {buys} buy, {shorts} short alert{shorts === 1 ? "" : "s"}{!buys && !shorts ? " (no cross or entry today)" : ""}
+            {k + 1}. {SHORT[id] ?? id}: {buys} buy, {shorts} sell alert{shorts === 1 ? "" : "s"}{!buys && !shorts ? " (no cross or entry today)" : ""}
           </p>
         );
       })}

@@ -259,7 +259,7 @@ export const emaCrossSwing = (cfg: EmaCrossConfig) => {
         };
       }
       if (up >= 0 && !emaRisk(s, p, b, i)) return { checks, entry: null, score, watch: `cross rejected: stop ${fmt(stopPct, 1)}% is above the ${p.maxStopPct}% limit` };
-      if (downFires) return { checks, entry: null, score, watch: `SHORT alert: ${crossText(down, "below")} (${fmt(s.e20[i])} vs ${fmt(s.e50[i])}). Alert only, no trade is simulated.` };
+      if (downFires) return { checks, entry: null, score, watch: `SELL alert: ${crossText(down, "below")} (${fmt(s.e20[i])} vs ${fmt(s.e50[i])}). Alert only, no trade is simulated.` };
       return { checks, entry: null, score, watch: null };
     },
     exit(s, { i, b, ctx }) {
