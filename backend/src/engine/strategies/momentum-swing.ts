@@ -17,10 +17,11 @@
  * trade is closed after 10 trading days at the latest, and earlier when the stock drops out of the top
  * 40 or fails a filter (for example the 9-day SMA falling below the 21-day SMA).
  */
-import { adx, atr, avgPrior, rollingMax, rsi } from "../indicators.js";
+import { adx, atr, avgPrior, crossedBelow, ema, rollingMax, rsi } from "../indicators.js";
 import { membersOf, swingStrategy, type Evaluation } from "../strategy.js";
 import type { Bars, Check, Dataset } from "../types.js";
 import { fmt, marketCtx, pct } from "./market.js";
+import { crossAgo } from "./ema-cross.js";
 import { MOMENTUM_DEFAULTS, momentumPrep, momentumTable, type MomentumParams, type MomentumRow, type MomPrep } from "./momentum.js";
 
 export const MOMENTUM_SWING_DEFAULTS = {
@@ -53,7 +54,7 @@ export const MOMENTUM_SWING_DEFAULTS = {
 };
 type SP = typeof MOMENTUM_SWING_DEFAULTS;
 
-interface SS { rsi2: Float64Array; rsi14: Float64Array; adx14: Float64Array; atr: Float64Array; hiPrev: Float64Array; volAvg: Float64Array }
+interface SS { rsi2: Float64Array; rsi14: Float64Array; adx14: Float64Array; atr: Float64Array; hiPrev: Float64Array; volAvg: Float64Array; e20: Float64Array; e50: Float64Array }
 interface Day { rows: Map<string, MomentumRow>; total: number }
 interface SM { mom: MomPrep; mp: MomentumParams; days: Map<number, Day> }
 
@@ -113,7 +114,7 @@ export const momentumSwing = swingStrategy<SP, SS>({
   usesRegimeFilter: () => true,
 }, {
   prepareSymbol(b: Bars, p: SP): SS {
-    return { rsi2: rsi(b.c, 2), rsi14: rsi(b.c, 14), adx14: adx(b.h, b.l, b.c, 14).adx, atr: atr(b.h, b.l, b.c, 14), hiPrev: rollingMax(b.h, Math.max(1, p.breakoutDays), false), volAvg: avgPrior(b.v, 20) };
+    return { rsi2: rsi(b.c, 2), rsi14: rsi(b.c, 14), adx14: adx(b.h, b.l, b.c, 14).adx, atr: atr(b.h, b.l, b.c, 14), hiPrev: rollingMax(b.h, Math.max(1, p.breakoutDays), false), volAvg: avgPrior(b.v, 20), e20: ema(b.c, 20), e50: ema(b.c, 50) };
   },
   prepareMarket(data: Dataset, p: SP): SM {
     // strategy 1's ranking, with the short-term SMAs for the trend filter
@@ -187,9 +188,76 @@ export const momentumSwing = swingStrategy<SP, SS>({
 const swingVariant = (id: string, name: string, summary: string, over: Partial<SP>) => ({ ...momentumSwing, id, name, summary, defaults: { ...MOMENTUM_SWING_DEFAULTS, ...over } });
 
 export const momentumSwingOriginal = swingVariant("swing-original", "Momentum swing – Original", momentumSwing.summary, {});
-export const momentumSwingImproved = swingVariant(
-  "swing-improved",
-  "Momentum swing – Improved",
-  "Two entries with extra filters. Pullback: RSI(2) at 20 or lower in the last 3 candles, then a close above the previous high, with RSI(14) above 50 and NIFTY 50 above its 50-day SMA. Breakout: a close above the 10-day high on 1.5× volume, with RSI(14) between 55 and 75, ADX(14) above 20 and NIFTY 50 above its 50-day SMA. Same stop, targets and exits as the original.",
-  { volMult: 1.5, dipRsi14Min: 50, brkRsiMin: 55, brkRsiMax: 75, brkAdxMin: 20, niftyTrend: true },
-);
+/** Improved: the only entry is an EMA 20/50 cross on daily candles (today or 1 candle ago). Shorts are alerts only. */
+const EMA_WINDOW = 2;
+const emaRisk = (s: SS, p: SP, b: Bars, j: number) => {
+  const pct = ((p.stopAtr * s.atr[j]) / b.c[j]) * 100;
+  return pct > 0 && pct <= p.maxStopPct;
+};
+/** Candles since the 20 EMA crossed below the 50 EMA (0 = today), within the window and still below; else −1. */
+function shortCrossAgo(e20: Float64Array, e50: Float64Array, i: number, window: number): number {
+  if (!(e20[i] < e50[i])) return -1;
+  for (let k = 0; k < window && i - k >= 1; k++) if (crossedBelow(e20, e50, i - k)) return k;
+  return -1;
+}
+const crossText = (k: number, dir: "above" | "below") => `20 EMA crossed ${dir} the 50 EMA ${k === 0 ? "today" : "1 candle ago"}`;
+
+export const momentumSwingImproved = swingStrategy<SP, SS>({
+  id: "swing-improved",
+  name: "Momentum swing – Improved (EMA 20/50 cross)",
+  summary: "Buy alert when the 20-day EMA crosses above the 50-day EMA on the daily candle today or 1 candle ago, with the stop 1.5 ATR below entry (max 6%). Half is sold at 1.5R, the rest at 3R or on a trailing stop. Sold when the 20 EMA crosses below the 50 EMA, or after 10 days. Short alert: the 20 EMA crossing below the 50 EMA shows as an alert only; no short trade is simulated.",
+  defaults: MOMENTUM_SWING_DEFAULTS,
+  choices: {},
+  scenarios: [],
+  requires: {},
+  universes: () => ["selected"],
+  usesRegimeFilter: () => false,
+}, {
+  prepareSymbol(b: Bars): SS {
+    return { rsi2: rsi(b.c, 2), rsi14: rsi(b.c, 14), adx14: adx(b.h, b.l, b.c, 14).adx, atr: atr(b.h, b.l, b.c, 14), hiPrev: rollingMax(b.h, 10, false), volAvg: avgPrior(b.v, 20), e20: ema(b.c, 20), e50: ema(b.c, 50) };
+  },
+  candidates: (ctx) => membersOf(ctx, ["selected"]),
+  evaluate(s, { b, i, ctx }): Evaluation {
+    const p = ctx.params;
+    const c = b.c[i], a = s.atr[i];
+    const score = Math.round(((s.e20[i] - s.e50[i]) / s.e50[i]) * 10000) / 100;
+    const up = crossAgo(s.e20, s.e50, i, EMA_WINDOW);
+    const down = shortCrossAgo(s.e20, s.e50, i, EMA_WINDOW);
+    // one alert per cross: skip when the same cross already passed the stop check on the candle before
+    const upFires = up >= 0 && emaRisk(s, p, b, i) && !(i >= 1 && crossAgo(s.e20, s.e50, i - 1, EMA_WINDOW) >= 0 && emaRisk(s, p, b, i - 1));
+    const downFires = down >= 0 && !(i >= 1 && shortCrossAgo(s.e20, s.e50, i - 1, EMA_WINDOW) >= 0);
+    const stopPct = ((p.stopAtr * a) / c) * 100;
+    const checks: Check[] = [
+      { label: up >= 0 ? `${crossText(up, "above")} (${fmt(s.e20[i])} vs ${fmt(s.e50[i])})` : `No 20/50 EMA cross up in the last ${EMA_WINDOW} candles (20 EMA ${fmt(s.e20[i])}, 50 EMA ${fmt(s.e50[i])})`, pass: up >= 0, kind: "trigger" },
+      { label: `Stop ${p.stopAtr} ATR = ${fmt(stopPct, 1)}% below the close (limit ${p.maxStopPct}%)`, pass: emaRisk(s, p, b, i), kind: "risk" },
+    ];
+    if (upFires) {
+      const risk = p.stopAtr * a;
+      return {
+        checks, watch: null, score,
+        entry: {
+          reason: `${crossText(up, "above")}; sell half near ${fmt(c + p.target1R * risk)} (target 1), the rest near ${fmt(c + p.target2R * risk)} (target 2), stop ${fmt(c - risk)} (levels from the next open)`,
+          stop: { atr: a, atrMult: p.stopAtr },
+          target: { r: p.target1R, fraction: p.partialFraction, breakeven: true, ...(p.target2R > 0 ? { secondR: p.target2R } : {}) },
+          maxHoldDays: p.maxHoldDays > 0 ? p.maxHoldDays : undefined,
+          maxEntryPrice: p.maxGapAtr > 0 ? c + p.maxGapAtr * a : undefined,
+          tag: "EMA 20/50 cross", rank: score, checks,
+        },
+      };
+    }
+    if (up >= 0 && !emaRisk(s, p, b, i)) return { checks, entry: null, score, watch: `cross rejected: stop ${fmt(stopPct, 1)}% is above the ${p.maxStopPct}% limit` };
+    if (downFires) return { checks, entry: null, score, watch: `SHORT alert: ${crossText(down, "below")} (${fmt(s.e20[i])} vs ${fmt(s.e50[i])}). Alert only, no trade is simulated.` };
+    return { checks, entry: null, score, watch: null };
+  },
+  exit(s, { i }) {
+    if (crossedBelow(s.e20, s.e50, i)) return { reason: "20 EMA crossed below the 50 EMA" };
+    return null;
+  },
+  trail(s, { b, i, ctx }, pos) {
+    const p = ctx.params;
+    if (p.trailAtr <= 0 || !pos.target?.done) return null; // trail the rest only after target 1
+    let hc = -Infinity;
+    for (let j = i; j >= 0 && b.day[j] >= pos.entryDay; j--) hc = Math.max(hc, b.c[j]);
+    return hc - p.trailAtr * s.atr[i];
+  },
+});
