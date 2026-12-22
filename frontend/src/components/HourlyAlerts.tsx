@@ -47,7 +47,7 @@ export function HourlyAlerts({ scanKey }: { scanKey: string | null }) {
             <li key={a.symbol} className="flex items-center justify-between text-sm">
               <span className="font-medium">{a.symbol}</span>
               <span className={a.alert === "BUY" ? "text-gold" : "text-down"}>
-                {a.alert === "BUY" ? "BUY alert" : "SHORT alert"} · {a.ago === 0 ? "latest candle" : "previous candle"}
+                {a.alert === "BUY" ? "BUY alert" : "SELL alert"} · {a.ago === 0 ? "latest candle" : "previous candle"}
               </span>
             </li>
           ))}

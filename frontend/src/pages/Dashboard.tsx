@@ -21,6 +21,7 @@ export function Dashboard() {
   const count = (t: string) => fresh.filter((s) => s.type === t).length;
   const buys = fresh.filter((s) => s.type === "BUY").sort((a, b) => a.barsAgo - b.barsAgo || ORDER.indexOf(a.strategyId) - ORDER.indexOf(b.strategyId));
   const sells = fresh.filter((s) => s.type === "EXIT").sort((a, b) => a.barsAgo - b.barsAgo);
+  const sellAlerts = fresh.filter((s) => s.type === "WATCH" && s.reason.startsWith("SELL alert"));
   const hourly = useHourlyAlerts(res?.finishedAt ?? null);
 
   return (
@@ -58,6 +59,7 @@ export function Dashboard() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <BuyAlertsByStrategy buys={buys} res={res} hourly={hourly.data?.alerts ?? null} hourlyLoading={hourly.isFetching} watch={count("WATCH")} live={liveBoard} />
+        <SellAlertsByStrategy alerts={sellAlerts} res={res} hourly={hourly.data?.alerts ?? null} />
         <AlertList kind="EXIT" list={sells} res={res} watch={0} live={liveBoard} />
       </div>
 
@@ -77,6 +79,51 @@ const when = (s: Signal) => (s.barsAgo === 0 ? "Today" : s.barsAgo === 1 ? "Yest
 
 const DAILY_BUY_STRATEGIES = ["mfm-original", "mfm-improved", "swing-improved", "ema-daily-9-21"];
 const STRATEGY_TITLE: Record<string, string> = { "mfm-original": "1. Multi-factor momentum (original)", "mfm-improved": "2. Multi-factor momentum (improved)", "swing-improved": "3. EMA 20/50 crossover (daily)", "ema-daily-9-21": "4. EMA 9/21 crossover (daily)" };
+
+/** Sell alerts (bearish crosses) from the last scan, one section per strategy, plus the 1-hour cross. Alerts only. */
+function SellAlertsByStrategy({ alerts, res, hourly }: { alerts: Signal[]; res: ScanResult | null; hourly: HourlyAlert[] | null }) {
+  if (!res) return null;
+  const hourlySells = (hourly ?? []).filter((a) => a.alert === "SELL");
+  return (
+    <Panel title="Sell alerts (EMA crosses)" aside={<Link to="/signals?type=WATCH" className="text-gold underline">Details</Link>}>
+      <div className="space-y-4">
+        {DAILY_BUY_STRATEGIES.map((id) => {
+          const list = alerts.filter((s) => s.strategyId === id);
+          return (
+            <section key={id}>
+              <h3 className="mb-1 text-xs font-semibold uppercase text-muted">{STRATEGY_TITLE[id]}</h3>
+              {!list.length ? <p className="text-xs text-muted">No sell alert from the last scan.</p> : (
+                <ul className="divide-y divide-line">
+                  {list.map((s) => (
+                    <li key={s.key} className="flex items-center justify-between gap-3 py-2 text-sm">
+                      <span className="font-semibold">{s.symbol}</span>
+                      <span className="text-right text-xs text-down">{s.reason.replace(/^SELL alert: /, "")}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+        <section>
+          <h3 className="mb-1 text-xs font-semibold uppercase text-muted">5. EMA 9/21 crossover (1-hour, alert only)</h3>
+          {!hourly ? <p className="text-xs text-muted">Scan to check the 1-hour cross.</p>
+            : !hourlySells.length ? <p className="text-xs text-muted">No 1-hour sell cross on the latest or previous candle.</p>
+            : (
+              <ul className="divide-y divide-line">
+                {hourlySells.map((a) => (
+                  <li key={a.symbol} className="flex items-center justify-between py-2 text-sm">
+                    <span className="font-semibold">{a.symbol}</span>
+                    <span className="text-xs text-down">SELL alert, {a.ago === 0 ? "latest candle" : "previous candle"}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+        </section>
+      </div>
+    </Panel>
+  );
+}
 
 /** Buy alerts from the last scan, one section per strategy, so each strategy's result is visible on its own. */
 function BuyAlertsByStrategy({ buys, res, hourly, hourlyLoading, watch, live }: { buys: Signal[]; res: ScanResult | null; hourly: HourlyAlert[] | null; hourlyLoading: boolean; watch: number; live: LiveBoard | null }) {
