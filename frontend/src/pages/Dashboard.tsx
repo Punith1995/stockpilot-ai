@@ -75,8 +75,8 @@ export function Dashboard() {
 
 const when = (s: Signal) => (s.barsAgo === 0 ? "Today" : s.barsAgo === 1 ? "Yesterday" : fmt.date(s.date));
 
-const DAILY_BUY_STRATEGIES = ["mfm-original", "mfm-improved", "swing-improved"];
-const STRATEGY_TITLE: Record<string, string> = { "mfm-original": "1. Multi-factor momentum (original)", "mfm-improved": "2. Multi-factor momentum (improved)", "swing-improved": "3. EMA 20/50 crossover (daily)" };
+const DAILY_BUY_STRATEGIES = ["mfm-original", "mfm-improved", "swing-improved", "ema-daily-9-21"];
+const STRATEGY_TITLE: Record<string, string> = { "mfm-original": "1. Multi-factor momentum (original)", "mfm-improved": "2. Multi-factor momentum (improved)", "swing-improved": "3. EMA 20/50 crossover (daily)", "ema-daily-9-21": "4. EMA 9/21 crossover (daily)" };
 
 /** Buy alerts from the last scan, one section per strategy, so each strategy's result is visible on its own. */
 function BuyAlertsByStrategy({ buys, res, hourly, hourlyLoading, watch, live }: { buys: Signal[]; res: ScanResult | null; hourly: HourlyAlert[] | null; hourlyLoading: boolean; watch: number; live: LiveBoard | null }) {
@@ -113,7 +113,7 @@ function BuyAlertsByStrategy({ buys, res, hourly, hourlyLoading, watch, live }: 
             );
           })}
           <section>
-            <h3 className="mb-1 text-xs font-semibold uppercase text-muted">4. EMA 9/21 crossover (1-hour, alert only)</h3>
+            <h3 className="mb-1 text-xs font-semibold uppercase text-muted">5. EMA 9/21 crossover (1-hour, alert only)</h3>
             {hourlyLoading && !hourly ? <p className="text-xs text-muted">Checking the 1-hour cross…</p>
               : !hourly ? <p className="text-xs text-muted">Scan to check the 1-hour cross.</p>
               : !hourly.filter((a) => a.alert === "BUY").length ? <p className="text-xs text-muted">No 1-hour buy cross on the latest or previous candle.</p>

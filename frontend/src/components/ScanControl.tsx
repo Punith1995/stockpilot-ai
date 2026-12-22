@@ -47,7 +47,7 @@ function AlertCounts({ signals }: { signals: { strategyId: string; type: string;
           </p>
         );
       })}
-      <p className="text-muted">4. EMA 9/21 crossover, 1-hour: shown below.</p>
+      <p className="text-muted">5. EMA 9/21 crossover, 1-hour: shown below.</p>
     </div>
   );
 }
