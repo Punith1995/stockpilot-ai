@@ -10,6 +10,7 @@ import { SymbolSearch } from "../components/SymbolSearch";
 import { rememberSettings } from "../lib/settings-sync";
 import { Icon } from "../components/Icon";
 import { TradeChart } from "../components/TradeChart";
+import { HourlyBacktest } from "../components/HourlyBacktest";
 import type { BacktestView, Benchmark, DataStatus, Group, Job, Leaderboard, Metrics, PeriodReturn, PriceImportResult, SettingsResponse } from "../types";
 
 const YEARS = 11;
@@ -19,6 +20,7 @@ export function Backtest() {
   const [jobId, setJobId] = useState<string | null>(null);
   return (
     <div>
+      <HourlyBacktest />
       <PageTitle title="Backtest">
         Test the strategies on up to 10 years of NSE daily prices: signals at the close, fills at the next open with slippage, Zerodha delivery charges, and the same risk limits as the alerts.
       </PageTitle>
