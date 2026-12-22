@@ -157,7 +157,7 @@ function RunForm({ onRun }: { onRun: (id: string) => void }) {
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingsResponse>("/engine/settings") });
   const items = useMemo(() => [...(strategies.data?.items ?? [])].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id)), [strategies.data]);
   const [params] = useSearchParams();
-  const [pick, setPick] = useState<string>(ORDER.includes(params.get("strategy") ?? "") ? params.get("strategy")! : "swing-original");
+  const [pick, setPick] = useState<string>(ORDER.includes(params.get("strategy") ?? "") ? params.get("strategy")! : "swing-improved");
   const [groups, setGroups] = useState<Group[]>(["large", "mid", "small"]);
   const [scope, setScope] = useState<"lists" | "stocks">(params.get("symbol") ? "stocks" : "lists");
   const [symbols, setSymbols] = useState<string[]>(params.get("symbol") ? [params.get("symbol")!.toUpperCase()] : []);

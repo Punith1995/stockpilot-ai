@@ -9,15 +9,20 @@ import { momentumSwingOriginal, momentumSwingImproved } from "./momentum-swing.j
 import { emaCross, emaTrendImproved } from "./ema-cross.js";
 
 /**
- * The six strategy configurations, in the order shown in the app:
- * 1 multi-factor momentum (original), 2 momentum swing (original), 3 EMA 20/50 crossover (original),
- * 4 multi-factor momentum (improved), 5 momentum swing (improved), 6 EMA trend confirmation (improved).
- * Each has its own parameters, signals, backtests and enable switch.
+ * Every configuration the engine knows, originals included. The originals are kept as the rule
+ * definitions the improved versions build on, and for their own tests; they are not run in the app.
  */
-export const STRATEGIES: StrategyDef[] = [
+export const ALL_CONFIGURATIONS: StrategyDef[] = [
   multiFactorMomentumOriginal, momentumSwingOriginal, emaCross,
   multiFactorMomentumImproved, momentumSwingImproved, emaTrendImproved,
 ].map((s) => s as unknown as StrategyDef);
+
+/**
+ * The strategies the app runs, in the order shown: 1 multi-factor momentum (original), 2 multi-factor
+ * momentum (improved), 3 momentum swing (improved), 4 EMA trend confirmation (improved). Each has its own
+ * parameters, signals, backtests and switch.
+ */
+export const STRATEGIES: StrategyDef[] = [multiFactorMomentumOriginal, multiFactorMomentumImproved, momentumSwingImproved, emaTrendImproved].map((s) => s as unknown as StrategyDef);
 
 export function registerStrategy(def: StrategyDef): void {
   if (STRATEGIES.some((s) => s.id === def.id)) throw new Error(`Strategy ${def.id} is already registered`);

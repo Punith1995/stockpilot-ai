@@ -6,7 +6,7 @@ import { parseEngineConfig } from "../src/engine/config.js";
 import { barsFromCandles, isoToDay, dayToIso, suspectGaps } from "../src/engine/data/bars.js";
 import { nextTradingDays, weekday } from "../src/engine/data/calendar.js";
 import { buildUniverse, parseConstituentsHistory, parseFundamentals } from "../src/engine/data/reference.js";
-import { mergeParams, STRATEGIES } from "../src/engine/strategies/index.js";
+import { mergeParams, ALL_CONFIGURATIONS, STRATEGIES } from "../src/engine/strategies/index.js";
 
 const cfg = parseEngineConfig({});
 const close = (n: number, f: (i: number) => number) => Float64Array.from({ length: n }, (_, i) => f(i));
@@ -178,7 +178,7 @@ describe("data layer", () => {
 
 describe("parameters", () => {
   it("merges config layers and rejects unknown keys, wrong types and bad choices", () => {
-    const def = STRATEGIES.find((s) => s.id === "ema-original")!;
+    const def = ALL_CONFIGURATIONS.find((s) => s.id === "ema-original")!;
     expect(mergeParams(def, { rsiMin: 55 }).rsiMin).toBe(55);
     expect(() => mergeParams(def, { rsiMinn: 25 })).toThrow(/unknown/);
     expect(() => mergeParams(def, { rsiMin: "25" })).toThrow(/number/);

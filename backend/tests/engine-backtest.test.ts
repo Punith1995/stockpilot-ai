@@ -5,7 +5,7 @@ import { benchmarkFor, equityCsv, inOutSample, rangeFor, readiness, runRange, se
 import { barsUntil } from "../src/engine/data/bars.js";
 import { buildDataset } from "../src/engine/data/dataset.js";
 import { buildUniverse, fundamentalsTable, resultsCalendar } from "../src/engine/data/reference.js";
-import { mergeParams, STRATEGIES } from "../src/engine/strategies/index.js";
+import { mergeParams, ALL_CONFIGURATIONS, STRATEGIES } from "../src/engine/strategies/index.js";
 import type { Bars, Dataset, FundamentalRow } from "../src/engine/types.js";
 import { emptyBars } from "../src/engine/data/bars.js";
 import { DAY0, testConfig } from "./engine-helpers.js";
@@ -80,7 +80,7 @@ describe("no look-ahead", () => {
   }
 
   it("every original strategy produces at least one signal on the test market", () => {
-    for (const def of STRATEGIES.filter((d) => d.id.endsWith("-original"))) {
+    for (const def of ALL_CONFIGURATIONS.filter((d) => d.id.endsWith("-original"))) {
       const params = mergeParams(def, TEST_PARAMS[def.id]);
       const b = new Book(cfg, DATA, [{ def, params }], newBookState("x", 1_000_000), { journalLimit: 0, recordSignals: true });
       b.run(300, DATA.days.length - 1);
@@ -109,7 +109,7 @@ describe("metrics", () => {
 });
 
 describe("backtest runs", () => {
-  const def = STRATEGIES.find((s) => s.id === "mfm-original")!;
+  const def = ALL_CONFIGURATIONS.find((s) => s.id === "mfm-original")!;
   const params = mergeParams(def, TEST_PARAMS[def.id]);
 
   it("runs a range and reports costs; open positions are marked to the last close", () => {

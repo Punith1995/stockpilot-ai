@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { Book, newBookState } from "../src/engine/book.js";
 import { ema, rollingMax } from "../src/engine/indicators.js";
 import { fundamentalsTable } from "../src/engine/data/reference.js";
-import { mergeParams, STRATEGIES } from "../src/engine/strategies/index.js";
+import { mergeParams, ALL_CONFIGURATIONS, STRATEGIES } from "../src/engine/strategies/index.js";
 import { MOMENTUM_DEFAULTS, momentumPrep, momentumTable } from "../src/engine/strategies/momentum.js";
 import { momentumSwing } from "../src/engine/strategies/momentum-swing.js";
 import { crossAgo, emaCross } from "../src/engine/strategies/ema-cross.js";
@@ -17,7 +17,7 @@ import type { Bars, Dataset, FundamentalRow } from "../src/engine/types.js";
 import { bars, barsFromCloses, dataset, DAY0, flatIndex, testConfig } from "./engine-helpers.js";
 
 type Row = [number, number, number, number, number];
-const def = (id: string) => STRATEGIES.find((s) => s.id === id)!;
+const def = (id: string) => ALL_CONFIGURATIONS.find((s) => s.id === id)!;
 const LIQ = { minTradedValueCr: 0 };
 
 function ctxFor(id: string, data: Dataset, over: Record<string, unknown> = {}, d = data.days.length - 1): StrategyCtx {
