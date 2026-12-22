@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { Empty, Figure, Panel, Select, fmt, tone } from "./ui";
 import { SymbolSearch } from "./SymbolSearch";
+import { HourlyChart } from "./HourlyChart";
 
 interface Trade { entryTime: number; entryPrice: number; exitTime: number; exitPrice: number; returnPct: number; candles: number; openAtEnd: boolean }
 interface HourlyBacktestResult {
@@ -47,6 +48,10 @@ export function HourlyBacktest() {
             <Figure label="Win rate" value={q.data.winRatePct == null ? "—" : `${q.data.winRatePct}%`} />
             <Figure label="Average win" value={fmt.pct(q.data.avgWinPct, 2)} className="text-up" />
             <Figure label="Average loss" value={fmt.pct(q.data.avgLossPct, 2)} className="text-down" />
+          </div>
+          <div className="mt-5">
+            <div className="mb-2 text-sm font-medium">Chart with the BUY and SELL signals of this test</div>
+            <HourlyChart symbol={q.data.symbol} days={asked ? Math.min(asked.years * 365, 3650) : 60} />
           </div>
           {!q.data.trades.length ? <Empty>No 9/21 crosses in this period.</Empty> : (
             <div className="-mx-4 mt-4 overflow-x-auto sm:-mx-5">

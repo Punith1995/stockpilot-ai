@@ -7,12 +7,23 @@ export interface HourlyAlert { symbol: string; alert: "BUY" | "SELL"; ago: numbe
 export interface HourlyResult { asOf: string; note?: string; timeframe?: string; rule?: string; checked?: number; alerts?: HourlyAlert[]; failed?: string[] }
 
 /** One check per finished scan: the key includes the scan's finish time, so a new scan replaces the old alerts. */
+/** NSE trading hours, 9:15 to 15:30 IST on weekdays. */
+export function inMarketHours(ms: number): boolean {
+  const ist = new Date(ms + 19_800_000);
+  const day = ist.getUTCDay(), minute = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  return day >= 1 && day <= 5 && minute >= 555 && minute <= 930;
+}
+
+const REFRESH_MS = 5 * 60_000;
+
+/** The 1-hour alerts load without a rescan, and refresh every 5 minutes while the market is open. */
 export function useHourlyAlerts(scanKey: string | null) {
   return useQuery({
     queryKey: ["hourly-alerts", scanKey],
     queryFn: () => api<HourlyResult>("/engine/hourly-alerts"),
     enabled: !!scanKey,
-    staleTime: Infinity,
+    staleTime: REFRESH_MS,
+    refetchInterval: () => (inMarketHours(Date.now()) ? REFRESH_MS : false),
   });
 }
 

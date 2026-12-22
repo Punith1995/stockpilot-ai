@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hourlyEmaCross } from "../src/engine/hourly.js";
+import { hourlyEmaCross, hourlyEmaSeries } from "../src/engine/hourly.js";
 import type { Candle } from "../src/domain/candles.js";
 
 const candles = (closes: number[]): Candle[] => closes.map((c, i) => ({ time: i * 3600_000, open: c, high: c, low: c, close: c, volume: 1 }));
@@ -38,5 +38,20 @@ describe("closed hourly candles only", () => {
     const before = hourlyEmaCross(cs.slice(0, -1), inside);
     const withForming = hourlyEmaCross(cs, inside);
     expect(withForming).toEqual(before);
+  });
+});
+
+describe("hourly EMA 9/21 chart series", () => {
+  it("marks a BUY and a SELL where the lines cross, on closed candles only", () => {
+    const flat = Array.from({ length: 60 }, () => 100);
+    const down = Array.from({ length: 30 }, (_, i) => 100 - i * 0.5);
+    const up = Array.from({ length: 30 }, (_, i) => 85 + i * 1.5);
+    const seq = [...flat, ...down, ...up];
+    const now = seq.length * 3600_000 + 10 * 3600_000; // every candle has closed
+    const s = hourlyEmaSeries(candles(seq), now);
+    expect(s.ema9).toHaveLength(seq.length);
+    expect(s.markers.some((m) => m.action === "SELL")).toBe(true);
+    expect(s.markers.some((m) => m.action === "BUY")).toBe(true);
+    expect(s.markers.every((m) => m.strategyId === "ema-hourly-9-21")).toBe(true);
   });
 });
