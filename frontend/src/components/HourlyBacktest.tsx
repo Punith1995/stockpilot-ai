@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { Button, Empty, Figure, Panel, Select, fmt, tone } from "./ui";
+import { Empty, Figure, Panel, Select, fmt, tone } from "./ui";
+import { SymbolSearch } from "./SymbolSearch";
 
 interface Trade { entryTime: number; entryPrice: number; exitTime: number; exitPrice: number; returnPct: number; candles: number; openAtEnd: boolean }
 interface HourlyBacktestResult {
@@ -14,7 +15,6 @@ const when = (ms: number | null) => (ms == null ? "—" : fmt.when(new Date(ms).
 
 /** Single-stock backtest of the 1-hour EMA 9/21 cross. Fetched from Kite for this request only; nothing is stored. */
 export function HourlyBacktest() {
-  const [draft, setDraft] = useState("");
   const [asked, setAsked] = useState<{ symbol: string; years: number } | null>(null);
   const [years, setYears] = useState("3");
   const q = useQuery({
@@ -23,22 +23,17 @@ export function HourlyBacktest() {
     enabled: !!asked,
     staleTime: Infinity,
   });
-  const run = () => {
-    const symbol = draft.trim().toUpperCase();
-    if (symbol) setAsked({ symbol, years: Number(years) });
-  };
   return (
     <Panel title="EMA 9/21 crossover, 1-hour: one stock" aside="Long only">
       <div className="flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          Stock symbol
-          <input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && run()} placeholder="TCS" className="rounded-md border border-line bg-transparent px-3 py-2 text-sm text-fg" />
-        </label>
-        <Select label="Years of history" value={years} onChange={setYears}>
+        <div className="min-w-[14rem] flex-1">
+          <SymbolSearch label="Stock to test" placeholder="Symbol or company, such as TCS" current={asked?.symbol} onPick={(symbol) => setAsked({ symbol, years: Number(years) })} />
+        </div>
+        <Select label="Years of history" value={years} onChange={(y) => { setYears(y); if (asked) setAsked({ symbol: asked.symbol, years: Number(y) }); }}>
           {["1", "3", "5", "10"].map((y) => <option key={y} value={y}>{y} {y === "1" ? "year" : "years"}</option>)}
         </Select>
-        <Button disabled={!draft.trim() || q.isFetching} onClick={run}>{q.isFetching ? "Running…" : "Test this stock"}</Button>
       </div>
+      {q.isFetching && <p className="mt-3 text-xs text-muted">Fetching hourly prices for {asked?.symbol}…</p>}
       {q.isError && <p className="mt-3 text-sm text-down">{(q.error as Error).message}</p>}
       {q.data && (
         <div className="mt-4">
