@@ -289,6 +289,7 @@ export class Engine {
     return buildDataset({
       bars, index: index!, universe: symbols?.length ? this.universeOf(symbols) : this.universe(groups),
       sectors: this.lists.sectorMap(), etfs: this.current.data.etfs, fundamentals: this.fundamentals, results: null, warnings,
+      liveDay: live ? live.today : null,
     });
   }
 
