@@ -18,6 +18,7 @@ import { AppError } from "../utils/errors.js";
 import { marketOpen } from "./core.js";
 import type { KiteData } from "../data/kite-data.js";
 import { hourlyEmaCross, type HourlyCross } from "../engine/hourly.js";
+import { backtestHourlyCross } from "../engine/hourly-backtest.js";
 import { buildLiveAlerts, livePrice, type LivePrice, type LiveAlertRow } from "../engine/live.js";
 
 const idParam = z.string().regex(/^[a-z0-9-]{1,40}$/);
@@ -208,6 +209,19 @@ export function createEngineRouter({ env, engine, kiteData }: { env: Env; engine
         await new Promise((resolve) => setTimeout(resolve, 350));
       }
       res.json({ asOf: new Date().toISOString(), timeframe: "1 hour", rule: "EMA 9 crosses EMA 21 on the latest hourly candle or the one before", checked: symbols.length, alerts, failed });
+    } catch (e) { next(e); }
+  });
+
+  /**
+   * Backtest of the 1-hour EMA 9/21 cross for one stock: long only, fetched from Kite for this request, not stored.
+   */
+  r.get("/engine/hourly-backtest", async (req, res, next) => {
+    try {
+      const symbol = typeof req.query.symbol === "string" ? req.query.symbol.trim().toUpperCase() : "";
+      if (!symbolParam.safeParse(symbol).success) throw new AppError(400, "BAD_SYMBOL", "Ask for one NSE symbol, such as TCS");
+      const years = Math.min(10, Math.max(1, Number(req.query.years ?? 3) || 3));
+      const candles = await kiteData.fetchHourly(symbol, Math.round(years * 365));
+      res.json({ symbol, years, ...backtestHourlyCross(candles) });
     } catch (e) { next(e); }
   });
 
