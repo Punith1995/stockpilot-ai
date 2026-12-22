@@ -9,13 +9,13 @@ const def = (id: string) => ALL_CONFIGURATIONS.find((s) => s.id === id)!;
 const risingCloses = (n: number) => Array.from({ length: n }, (_, i) => 100 * 1.003 ** i * (1 + 0.004 * Math.sin(i / 3)));
 
 describe("six configurations", () => {
-  it("runs the three configurations (the improved swing is the EMA 20/50 cross); the originals stay defined as the rules they build on", () => {
-    expect(STRATEGIES.map((s) => s.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved"]);
-    expect(ALL_CONFIGURATIONS.map((s) => s.id)).toEqual(["mfm-original", "swing-original", "ema-original", "mfm-improved", "swing-improved"]);
+  it("runs the four configurations (the improved swing is the EMA 20/50 cross; the 9/21 daily is the same rules); the originals stay defined as the rules they build on", () => {
+    expect(STRATEGIES.map((s) => s.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved", "ema-daily-9-21"]);
+    expect(ALL_CONFIGURATIONS.map((s) => s.id)).toEqual(["mfm-original", "swing-original", "ema-original", "mfm-improved", "swing-improved", "ema-daily-9-21"]);
     expect(def("mfm-original").defaults).toMatchObject({ rsiFilter: false, adxFilter: false, sectorFilter: false, niftyTrendFilter: false });
     expect(def("mfm-improved").defaults).toMatchObject({ rsiFilter: true, rsiMin: 55, rsiMax: 75, adxFilter: true, adxMin: 20, sectorFilter: true, niftyTrendFilter: true });
     expect(def("swing-original").defaults).toMatchObject({ volMult: 1.3, dipRsi14Min: 0, brkAdxMin: 0, niftyTrend: false });
-    expect(def("swing-improved").name).toBe("Momentum swing – Improved (EMA 20/50 cross)");
+    expect(def("swing-improved").name).toBe("EMA 20/50 crossover – Daily");
     expect(def("swing-improved").summary).toMatch(/20-day EMA crosses above the 50-day EMA/);
     expect(def("ema-original").defaults).toMatchObject({ mode: "crossover", rsiMax: 100, adxMin: 0, slowRisingDays: 0, niftyTrend: false });
   });

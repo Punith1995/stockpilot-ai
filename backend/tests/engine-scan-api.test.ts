@@ -63,8 +63,8 @@ describe("daily scan", () => {
     const s = engine.scan!;
     expect(s.lastDay).toBe(end);
     expect(s.regime!.maPeriod).toBe(200);
-    expect(s.strategies.map((x) => x.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved"]);
-    expect(s.strategies.map((x) => x.capitalShare)).toEqual([0.2, 0.2, 0.2]);
+    expect(s.strategies.map((x) => x.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved", "ema-daily-9-21"]);
+    expect(s.strategies.map((x) => x.capitalShare)).toEqual([0.2, 0.2, 0.2, 0.2]);
     expect(s.signals.length).toBeGreaterThan(0);
     for (const x of s.signals) {
       expect(["BUY", "EXIT", "WATCH"]).toContain(x.type);
@@ -74,12 +74,12 @@ describe("daily scan", () => {
     expect(new Set(s.signals.map((x) => x.key)).size).toBe(s.signals.length);
     expect(s.exposure.openPositions).toBe(s.portfolioPositions.length);
     expect(s.portfolioPositions.length).toBeLessThanOrEqual(10);
-    expect(s.exposure.byStrategy.map((x) => x.places)).toEqual([4, 3, 3]);
+    expect(s.exposure.byStrategy.map((x) => x.places)).toEqual([3, 3, 2, 2]);
     // alerts are not limited by the portfolio: momentum alone may follow more stocks than its 5 places
     expect(s.positions.filter((p) => p.strategyId === "mfm-improved").length).toBeGreaterThanOrEqual(s.portfolioPositions.filter((p) => p.strategyId === "mfm-improved").length);
     expect(s.ranking.length).toBeGreaterThan(0);
     expect(s.stocks.length).toBe(53);
-    expect(s.stocks[0].strategies.length).toBe(3);
+    expect(s.stocks[0].strategies.length).toBe(4);
     const chart = await engine.chart("AAA");
     expect(chart.markerSource).toBe("scan");
     expect(chart.candles.length).toBe(300);
@@ -87,7 +87,7 @@ describe("daily scan", () => {
     const weekly = await engine.chart("AAA", "1W");
     expect(weekly.candles.length).toBeGreaterThan(50);
     const report = await engine.stock("AAA");
-    expect(report.strategies.map((x) => x.strategyId)).toEqual(["mfm-original", "mfm-improved", "swing-improved"]);
+    expect(report.strategies.map((x) => x.strategyId)).toEqual(["mfm-original", "mfm-improved", "swing-improved", "ema-daily-9-21"]);
     expect(report.strategies[1].checks.length).toBeGreaterThanOrEqual(3);
     expect(report.momentum).not.toBeNull();
     // search by symbol, and a backtest of chosen stocks only
@@ -228,8 +228,8 @@ describe("API", () => {
 
   it("lists the three configurations, each enabled with its capital share", async () => {
     const res = await request(app).get("/api/v1/engine/strategies");
-    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved"]);
-    expect(res.body.items.map((s: { capitalPct: number }) => s.capitalPct)).toEqual([20, 20, 20]);
+    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved", "ema-daily-9-21"]);
+    expect(res.body.items.map((s: { capitalPct: number }) => s.capitalPct)).toEqual([20, 20, 20, 20]);
     expect(res.body.items.every((s: { enabled: boolean }) => s.enabled)).toBe(true);
   });
 
@@ -276,14 +276,14 @@ describe("API", () => {
     const off = { enabled: false, capitalPct: 0 };
     const control = (x: unknown) => (withoutRetiredStrategies(x) as { strategyControl: Record<string, unknown> }).strategyControl;
     expect(control({ strategyControl: { "mfm-improved": { enabled: true, capitalPct: 50 }, "trend-reversal": { enabled: false, capitalPct: 30 }, "ema-improved": { enabled: true, capitalPct: 20 } } })).toEqual({
-      "mfm-original": off, "mfm-improved": { enabled: true, capitalPct: 50 }, "swing-improved": off,
+      "mfm-original": off, "mfm-improved": { enabled: true, capitalPct: 50 }, "swing-improved": off, "ema-daily-9-21": off,
     });
     expect(control({ strategyControl: { "mfm-improved": { enabled: true, capitalPct: 90 }, "ema-crossover": { enabled: true, capitalPct: 25 } } })).toEqual({
-      "mfm-original": off, "mfm-improved": { enabled: true, capitalPct: 90 }, "swing-improved": off,
+      "mfm-original": off, "mfm-improved": { enabled: true, capitalPct: 90 }, "swing-improved": off, "ema-daily-9-21": off,
     });
     // a retired original (swing-original) is dropped; mfm-original is active again and keeps its share
     expect(control({ strategyControl: { "mfm-original": { enabled: true, capitalPct: 50 }, "swing-original": { enabled: true, capitalPct: 25 } } })).toEqual({
-      "mfm-original": { enabled: true, capitalPct: 50 }, "mfm-improved": off, "swing-improved": off,
+      "mfm-original": { enabled: true, capitalPct: 50 }, "mfm-improved": off, "swing-improved": off, "ema-daily-9-21": off,
     });
     await request(app).delete("/api/v1/engine/settings").set(H);
   });

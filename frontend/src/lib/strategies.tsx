@@ -3,10 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { Leaderboard, RankRow, ScanResponse, Strategy } from "../types";
 
-export const SHORT: Record<string, string> = { "mfm-original": "MOM", "mfm-improved": "MOM+", "swing-improved": "EMA 20/50" };
-export const COLOR: Record<string, string> = { "mfm-original": "#8AA9F7", "mfm-improved": "#6E9BF5", "swing-improved": "#B49CF5" };
-export const ORDER = ["mfm-original", "mfm-improved", "swing-improved"];
-export const HOLDING: Record<string, string> = { "mfm-original": "1 to 6 months", "mfm-improved": "1 to 6 months", "swing-improved": "2 to 10 trading days" };
+export const SHORT: Record<string, string> = { "mfm-original": "MOM", "mfm-improved": "MOM+", "swing-improved": "EMA 20/50", "ema-daily-9-21": "EMA 9/21 D" };
+export const COLOR: Record<string, string> = { "mfm-original": "#8AA9F7", "mfm-improved": "#6E9BF5", "swing-improved": "#B49CF5", "ema-daily-9-21": "#E88BD0" };
+export const ORDER = ["mfm-original", "mfm-improved", "swing-improved", "ema-daily-9-21"];
+export const HOLDING: Record<string, string> = { "mfm-original": "1 to 6 months", "mfm-improved": "1 to 6 months", "swing-improved": "2 to 10 trading days", "ema-daily-9-21": "2 to 10 trading days" };
 
 export const useStrategies = () => useQuery({ queryKey: ["strategies"], queryFn: () => api<{ items: Strategy[]; note: string }>("/engine/strategies") });
 
