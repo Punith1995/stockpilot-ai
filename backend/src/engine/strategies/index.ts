@@ -18,10 +18,11 @@ export const ALL_CONFIGURATIONS: StrategyDef[] = [
 ].map((s) => s as unknown as StrategyDef);
 
 /**
- * The strategies the app runs, in the order shown: 1 multi-factor momentum (improved), 2 momentum swing
- * (improved), 3 EMA trend confirmation (improved). Each has its own parameters, signals, backtests and switch.
+ * The strategies the app runs, in the order shown: 1 multi-factor momentum (original), 2 multi-factor
+ * momentum (improved), 3 momentum swing (improved), 4 EMA trend confirmation (improved). Each has its own
+ * parameters, signals, backtests and switch.
  */
-export const STRATEGIES: StrategyDef[] = [multiFactorMomentumImproved, momentumSwingImproved, emaTrendImproved].map((s) => s as unknown as StrategyDef);
+export const STRATEGIES: StrategyDef[] = [multiFactorMomentumOriginal, multiFactorMomentumImproved, momentumSwingImproved, emaTrendImproved].map((s) => s as unknown as StrategyDef);
 
 export function registerStrategy(def: StrategyDef): void {
   if (STRATEGIES.some((s) => s.id === def.id)) throw new Error(`Strategy ${def.id} is already registered`);

@@ -10,7 +10,7 @@ const risingCloses = (n: number) => Array.from({ length: n }, (_, i) => 100 * 1.
 
 describe("six configurations", () => {
   it("runs the three improved configurations; the originals stay defined as the rules they build on", () => {
-    expect(STRATEGIES.map((s) => s.id)).toEqual(["mfm-improved", "swing-improved", "ema-improved"]);
+    expect(STRATEGIES.map((s) => s.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved", "ema-improved"]);
     expect(ALL_CONFIGURATIONS.map((s) => s.id)).toEqual(["mfm-original", "swing-original", "ema-original", "mfm-improved", "swing-improved", "ema-improved"]);
     expect(def("mfm-original").defaults).toMatchObject({ rsiFilter: false, adxFilter: false, sectorFilter: false, niftyTrendFilter: false });
     expect(def("mfm-improved").defaults).toMatchObject({ rsiFilter: true, rsiMin: 55, rsiMax: 75, adxFilter: true, adxMin: 20, sectorFilter: true, niftyTrendFilter: true });

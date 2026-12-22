@@ -20,6 +20,7 @@ const PANES: Record<PaneKey, string> = { rsi: "RSI 14", macd: "MACD", adx: "ADX 
 /** The indicators each strategy uses, shown by default when it is selected. */
 const DEFAULTS: Record<string, { overlays: Overlay[]; panes: PaneKey[] }> = {
   all: { overlays: ["ema9", "ema21", "sma50", "sma200"], panes: ["rsi", "macd"] },
+  "mfm-original": { overlays: ["sma50", "sma200"], panes: ["rsi"] },
   "mfm-improved": { overlays: ["sma50", "sma200"], panes: ["rsi"] },
   "swing-improved": { overlays: ["sma9", "sma21"], panes: ["rsi"] },
   "ema-improved": { overlays: ["ema20", "ema50"], panes: ["rsi", "macd"] },

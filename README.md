@@ -20,17 +20,18 @@ signals here and trade in your broker app. No options, futures or intraday tradi
 3. Once, and again every few months: load 11 years of history on the Backtest page, then **Compare all
    six** to see how each held up out of sample.
 
-## The three strategies
+## The four strategies
 
-The app runs three strategies, each with its own parameters, signals, backtest, statistics, alerts and on/off switch:
+The app runs four strategies, each with its own parameters, signals, backtest, statistics, alerts and on/off switch:
 
 | # | Strategy | Rules |
 |---|---|---|
-| 1 | Multi-factor momentum – Improved | Positional, 1 to 6 months. Top 25 by composite momentum score, equal weight, held while in the top 40. Optional filters, each switchable: RSI(14) between 55 and 75, ADX(14) above 20, sector stronger than NIFTY 50, NIFTY 50 above its 50-day SMA |
-| 2 | Momentum swing – Improved | Swing, 2 to 10 trading days. Top 25 momentum stocks. Pullback: 9 SMA above 21 SMA, RSI(2) at 20 or lower, close above previous high, RSI(14) above 50, NIFTY above 50-day SMA. Breakout: close above 10-day high, 1.5× volume, RSI(14) 55 to 75, ADX(14) above 20, NIFTY above 50-day SMA. Stop 1.5 ATR, 6% max risk, half at 1.5R, rest at 3R |
-| 3 | EMA trend confirmation – Improved | Swing, 2 weeks to 3 months. 20 EMA above 50 EMA, 50 EMA rising over 10 days, close above 20 EMA, RSI(14) 55 to 70, ADX(14) above 20, 1.3× volume, NIFTY above 50-day SMA. One alert, on the first qualifying candle. Stop 2 ATR, 8% max risk, half at 2R, rest at 3R |
+| 1 | Multi-factor momentum – Original | Positional, 1 to 6 months. Top 25 by composite momentum score, equal weight, held while in the top 40. Exits on a close below the 50-day SMA, negative momentum, or a 20% fall from the highest close since entry |
+| 2 | Multi-factor momentum – Improved | Positional, 1 to 6 months. Top 25 by composite momentum score, equal weight, held while in the top 40. Optional filters, each switchable: RSI(14) between 55 and 75, ADX(14) above 20, sector stronger than NIFTY 50, NIFTY 50 above its 50-day SMA |
+| 3 | Momentum swing – Improved | Swing, 2 to 10 trading days. Top 25 momentum stocks. Pullback: 9 SMA above 21 SMA, RSI(2) at 20 or lower, close above previous high, RSI(14) above 50, NIFTY above 50-day SMA. Breakout: close above 10-day high, 1.5× volume, RSI(14) 55 to 75, ADX(14) above 20, NIFTY above 50-day SMA. Stop 1.5 ATR, 6% max risk, half at 1.5R, rest at 3R |
+| 4 | EMA trend confirmation – Improved | Swing, 2 weeks to 3 months. 20 EMA above 50 EMA, 50 EMA rising over 10 days, close above 20 EMA, RSI(14) 55 to 70, ADX(14) above 20, 1.3× volume, NIFTY above 50-day SMA. One alert, on the first qualifying candle. Stop 2 ATR, 8% max risk, half at 2R, rest at 3R |
 
-Ranking: only out-of-sample results count. A strategy needs at least 3 years of history, at least 20 closed
+Ranking: only out-of-sample results count, across the four. A strategy needs at least 3 years of history, at least 20 closed
 trades (100 preferred), and a positive out-of-sample return and expectancy; otherwise it shows **UNQUALIFIED**
 with the reasons. Qualified strategies are scored 0 to 100: out-of-sample Sharpe 25, profit factor 20,
 expectancy 20, maximum drawdown 15, CAGR 10, win rate 10. A high win rate alone never ranks first.
