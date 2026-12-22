@@ -240,7 +240,7 @@ describe("pages", () => {
     mockApi();
     renderAt("/stocks");
     const table = await screen.findByRole("table");
-    expect(within(table).getByText("MOM-S+")).toBeInTheDocument();
+    expect(within(table).getByText("EMA 20/50")).toBeInTheDocument();
     const tcs = within(table).getByRole("button", { name: "TCS" }).closest("tr")!;
     expect(within(tcs).getByText("Uptrend")).toBeInTheDocument();
     expect(within(tcs).getByText("Buy")).toBeInTheDocument();

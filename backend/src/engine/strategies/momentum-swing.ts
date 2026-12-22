@@ -209,6 +209,7 @@ export const momentumSwingImproved = swingStrategy<SP, SS>({
   defaults: MOMENTUM_SWING_DEFAULTS,
   choices: {},
   scenarios: [],
+  alertWindow: () => EMA_WINDOW, // the cross stays a fresh alert on the same or next candle
   requires: {},
   universes: () => ["selected"],
   usesRegimeFilter: () => false,

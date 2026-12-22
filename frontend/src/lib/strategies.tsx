@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { Leaderboard, RankRow, ScanResponse, Strategy } from "../types";
 
-export const SHORT: Record<string, string> = { "mfm-original": "MOM", "mfm-improved": "MOM+", "swing-improved": "MOM-S+" };
+export const SHORT: Record<string, string> = { "mfm-original": "MOM", "mfm-improved": "MOM+", "swing-improved": "EMA 20/50" };
 export const COLOR: Record<string, string> = { "mfm-original": "#8AA9F7", "mfm-improved": "#6E9BF5", "swing-improved": "#B49CF5" };
 export const ORDER = ["mfm-original", "mfm-improved", "swing-improved"];
 export const HOLDING: Record<string, string> = { "mfm-original": "1 to 6 months", "mfm-improved": "1 to 6 months", "swing-improved": "2 to 10 trading days" };
