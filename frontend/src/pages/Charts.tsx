@@ -10,6 +10,7 @@ import { SymbolSearch } from "../components/SymbolSearch";
 import { WatchButton } from "../components/WatchButton";
 import { COLORS, PaneChart, PriceChart, type Line, type Pane, type PriceLevel } from "../components/PriceChart";
 import { OVERLAYS, type Overlay } from "../components/overlays";
+import { HourlyChart } from "../components/HourlyChart";
 import type { LogicalRange } from "lightweight-charts";
 import type { ChartData } from "../types";
 
@@ -30,14 +31,14 @@ export function Charts() {
   const [params, setParams] = useSearchParams();
   const symbol = (params.get("symbol") ?? "RELIANCE").toUpperCase();
   const strategy = params.get("strategy") ?? "all";
-  const tf = params.get("tf") === "1W" ? "1W" : "1D";
+  const tf: "1D" | "1W" | "1H" = params.get("tf") === "1W" ? "1W" : params.get("tf") === "1H" ? "1H" : "1D";
   const set = (k: string, v: string) => { const p = new URLSearchParams(params); p.set(k, v); setParams(p, { replace: true }); };
   const [overlays, setOverlays] = useState<Overlay[]>(DEFAULTS[strategy]?.overlays ?? DEFAULTS.all.overlays);
   const [panes, setPanes] = useState<PaneKey[]>(DEFAULTS[strategy]?.panes ?? DEFAULTS.all.panes);
   const [range, setRange] = useState<LogicalRange | null>(null);
   useEffect(() => { const d = DEFAULTS[strategy] ?? DEFAULTS.all; setOverlays(d.overlays); setPanes(d.panes); }, [strategy]);
 
-  const q = useQuery({ queryKey: ["chart", symbol, tf], queryFn: () => api<ChartData>(`/engine/chart/${encodeURIComponent(symbol)}?tf=${tf}`), retry: false, staleTime: 5 * 60_000 });
+  const q = useQuery({ queryKey: ["chart", symbol, tf], queryFn: () => api<ChartData>(`/engine/chart/${encodeURIComponent(symbol)}?tf=${tf}`), enabled: tf !== "1H", retry: false, staleTime: 5 * 60_000 });
   const d = q.data;
 
   const lines: Line[] = useMemo(() => (d ? overlays.map((k) => ({ name: OVERLAYS[k].label, color: OVERLAYS[k].color, width: OVERLAYS[k].width, values: d[k] })) : []), [d, overlays]);
@@ -78,7 +79,7 @@ export function Charts() {
           <option value="all">All three strategies</option>
           {ORDER.map((id, k) => <option key={id} value={id}>{k + 1}. {d?.names[id] ?? SHORT[id]}</option>)}
         </Select>
-        <Seg<"1D" | "1W"> label="Timeframe" value={tf} onChange={(v) => set("tf", v)} options={[{ value: "1D", label: "Daily" }, { value: "1W", label: "Weekly" }]} />
+        <Seg<"1D" | "1W" | "1H"> label="Timeframe" value={tf} onChange={(v) => set("tf", v)} options={[{ value: "1D", label: "Daily" }, { value: "1W", label: "Weekly" }, { value: "1H", label: "1 hour" }]} />
         <Link to={`/backtest?symbol=${encodeURIComponent(symbol)}${strategy !== "all" ? `&strategy=${strategy}` : ""}`} className="text-sm text-gold underline">Backtest {symbol}</Link>
       </div>
       <ErrorLine error={q.error} />
@@ -89,7 +90,7 @@ export function Charts() {
             : last && <span className="tnum text-sm font-normal">{fmt.inr(last.close)} <span className={tone(chg)}>{fmt.pct(chg)}</span> <span className="text-xs text-dim">scan close</span></span>}</span>}
         aside={d && <span className="flex flex-wrap gap-2">{d.name && <span>{d.name}</span>}{d.sector && <span>{d.sector}</span>}<WatchButton symbol={symbol} /><Link to={`/stocks?symbol=${symbol}`} className="text-gold underline">Stock page</Link></span>}
       >
-        {q.isLoading ? <p className="py-24 text-center text-sm text-muted">Loading candles…</p> : !d ? <Empty>Type an NSE symbol above. Charts need Kite to be connected.</Empty> : (
+        {tf === "1H" ? <HourlyChart symbol={symbol} /> : q.isLoading ? <p className="py-24 text-center text-sm text-muted">Loading candles…</p> : !d ? <Empty>Type an NSE symbol above. Charts need Kite to be connected.</Empty> : (
           <>
             <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
               {(Object.keys(OVERLAYS) as Overlay[]).map((k) => (

@@ -17,7 +17,7 @@ import type { ScanSignal } from "../engine/scan.js";
 import { AppError } from "../utils/errors.js";
 import { marketOpen } from "./core.js";
 import type { KiteData } from "../data/kite-data.js";
-import { closedCandles, hourlyEmaCross, type HourlyCross } from "../engine/hourly.js";
+import { closedCandles, hourlyEmaCross, hourlyEmaSeries, type HourlyCross } from "../engine/hourly.js";
 import { backtestHourlyCross } from "../engine/hourly-backtest.js";
 import { buildLiveAlerts, livePrice, type LivePrice, type LiveAlertRow } from "../engine/live.js";
 
@@ -209,6 +209,19 @@ export function createEngineRouter({ env, engine, kiteData }: { env: Env; engine
         await new Promise((resolve) => setTimeout(resolve, 350));
       }
       res.json({ asOf: new Date().toISOString(), timeframe: "1 hour", rule: "EMA 9 crosses EMA 21 on the latest hourly candle or the one before", checked: symbols.length, alerts, failed });
+    } catch (e) { next(e); }
+  });
+
+  /**
+   * The 1-hour chart: closed hourly candles, EMA 9 and EMA 21, and the BUY/SELL crosses, for one stock.
+   * Fetched from Kite for this request only; nothing is stored.
+   */
+  r.get("/engine/hourly-chart/:symbol", async (req, res, next) => {
+    try {
+      const symbol = symbolParam.parse(req.params.symbol);
+      const days = z.coerce.number().int().min(10).max(3650).optional().parse(req.query.days) ?? 60;
+      const series = hourlyEmaSeries(await kiteData.fetchHourly(symbol, days));
+      res.json({ symbol, timeframe: "1H", days, rule: "EMA 9 crosses EMA 21 on closed hourly candles", ...series });
     } catch (e) { next(e); }
   });
 

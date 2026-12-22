@@ -51,3 +51,31 @@ export function hourlyEmaCross(allCandles: Candle[], now: number = Date.now()): 
   }
   return { ...none, ...base };
 }
+
+export const HOURLY_STRATEGY_ID = "ema-hourly-9-21";
+
+export interface HourlyMarker { time: number; action: "BUY" | "SELL"; strategyId: string; reason: string }
+export interface HourlySeries {
+  candles: Candle[];
+  ema9: (number | null)[];
+  ema21: (number | null)[];
+  markers: HourlyMarker[];
+}
+
+/**
+ * The closed hourly candles with the EMA 9 and EMA 21 lines, and a BUY or SELL marker on every candle where the
+ * lines cross. Same rule as the alerts, so the chart and the alerts always agree. Used by the 1-hour chart.
+ */
+export function hourlyEmaSeries(allCandles: Candle[], now: number = Date.now()): HourlySeries {
+  const candles = closedCandles(allCandles, now);
+  const close = Float64Array.from(candles.map((c) => c.close));
+  const fast = ema(close, HOURLY_FAST), slow = ema(close, HOURLY_SLOW);
+  const markers: HourlyMarker[] = [];
+  for (let i = HOURLY_SLOW; i < candles.length; i++) {
+    const at = new Date(candles[i].time + 19_800_000).toISOString().slice(0, 16).replace("T", " ");
+    if (crossedAbove(fast, slow, i)) markers.push({ time: candles[i].time, action: "BUY", strategyId: HOURLY_STRATEGY_ID, reason: `9 EMA crossed above 21 EMA at ${at} IST` });
+    else if (crossedBelow(fast, slow, i)) markers.push({ time: candles[i].time, action: "SELL", strategyId: HOURLY_STRATEGY_ID, reason: `9 EMA crossed below 21 EMA at ${at} IST` });
+  }
+  const round = (v: number) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+  return { candles, ema9: Array.from(fast, round), ema21: Array.from(slow, round), markers };
+}
