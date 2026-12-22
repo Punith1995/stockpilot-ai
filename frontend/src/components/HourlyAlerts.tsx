@@ -6,14 +6,18 @@ import { fmt } from "./ui";
 export interface HourlyAlert { symbol: string; alert: "BUY" | "SELL"; ago: number | null; fast: number | null; slow: number | null; lastCandleTime: number | null }
 export interface HourlyResult { asOf: string; note?: string; timeframe?: string; rule?: string; checked?: number; alerts?: HourlyAlert[]; failed?: string[] }
 
-/** Runs once per finished scan. The key includes the scan's finish time, so each new scan checks again. */
-export function HourlyAlerts({ scanKey }: { scanKey: string | null }) {
-  const q = useQuery({
+/** One check per finished scan: the key includes the scan's finish time, so a new scan replaces the old alerts. */
+export function useHourlyAlerts(scanKey: string | null) {
+  return useQuery({
     queryKey: ["hourly-alerts", scanKey],
     queryFn: () => api<HourlyResult>("/engine/hourly-alerts"),
     enabled: !!scanKey,
     staleTime: Infinity,
   });
+}
+
+export function HourlyAlerts({ scanKey }: { scanKey: string | null }) {
+  const q = useHourlyAlerts(scanKey);
   if (!scanKey) return null;
   if (q.isPending) return <p className="mt-2 text-xs text-muted">Checking the 1-hour EMA 9/21 cross…</p>;
   if (q.isError) return <p className="mt-2 text-xs text-down">Could not check the 1-hour alerts: {(q.error as Error).message}</p>;

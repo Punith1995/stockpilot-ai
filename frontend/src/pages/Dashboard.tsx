@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { HOLDING, ORDER, rankOf, SHORT, STATUS_TEXT, StrategyDot, useLeaderboard, useScan, useStrategies } from "../lib/strategies";
 import { AdminNote } from "../components/AdminNote";
 import { ScanControl } from "../components/ScanControl";
+import { useHourlyAlerts, type HourlyAlert } from "../components/HourlyAlerts";
 import { Chip, Empty, PageTitle, Panel, fmt, tone } from "../components/ui";
 import { liveText, useLive } from "../lib/live";
 import type { BrokerStatus, LiveAlertRow, LiveBoard, Regime, ScanResult, SettingsResponse, Signal } from "../types";
@@ -20,6 +21,7 @@ export function Dashboard() {
   const count = (t: string) => fresh.filter((s) => s.type === t).length;
   const buys = fresh.filter((s) => s.type === "BUY").sort((a, b) => a.barsAgo - b.barsAgo || ORDER.indexOf(a.strategyId) - ORDER.indexOf(b.strategyId));
   const sells = fresh.filter((s) => s.type === "EXIT").sort((a, b) => a.barsAgo - b.barsAgo);
+  const hourly = useHourlyAlerts(res?.finishedAt ?? null);
 
   return (
     <div>
@@ -55,7 +57,7 @@ export function Dashboard() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <AlertList kind="BUY" list={buys} res={res} watch={count("WATCH")} live={liveBoard} />
+        <BuyAlertsByStrategy buys={buys} res={res} hourly={hourly.data?.alerts ?? null} hourlyLoading={hourly.isFetching} watch={count("WATCH")} live={liveBoard} />
         <AlertList kind="EXIT" list={sells} res={res} watch={0} live={liveBoard} />
       </div>
 
@@ -73,6 +75,66 @@ export function Dashboard() {
 
 const when = (s: Signal) => (s.barsAgo === 0 ? "Today" : s.barsAgo === 1 ? "Yesterday" : fmt.date(s.date));
 
+const DAILY_BUY_STRATEGIES = ["mfm-original", "mfm-improved", "swing-improved"];
+const STRATEGY_TITLE: Record<string, string> = { "mfm-original": "1. Multi-factor momentum (original)", "mfm-improved": "2. Multi-factor momentum (improved)", "swing-improved": "3. EMA 20/50 crossover (daily)" };
+
+/** Buy alerts from the last scan, one section per strategy, so each strategy's result is visible on its own. */
+function BuyAlertsByStrategy({ buys, res, hourly, hourlyLoading, watch, live }: { buys: Signal[]; res: ScanResult | null; hourly: HourlyAlert[] | null; hourlyLoading: boolean; watch: number; live: LiveBoard | null }) {
+  return (
+    <Panel title="Buy alerts" aside={res && <Link to="/signals?type=BUY" className="text-gold underline">Details</Link>}>
+      {!res ? <Empty>No scan yet.</Empty> : (
+        <div className="space-y-4">
+          {DAILY_BUY_STRATEGIES.map((id) => {
+            const list = buys.filter((s) => s.strategyId === id);
+            return (
+              <section key={id}>
+                <h3 className="mb-1 text-xs font-semibold uppercase text-muted">{STRATEGY_TITLE[id]}</h3>
+                {!list.length ? <p className="text-xs text-muted">No buy alert from the last scan.</p> : (
+                  <ul className="-mx-4 divide-y divide-line sm:-mx-5">
+                    {list.map((s) => (
+                      <li key={s.key} className="px-4 py-2.5 sm:px-5">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <Link to={`/charts?symbol=${s.symbol}&strategy=${s.strategyId}`} className="min-w-0 hover:text-gold"><span className="font-semibold">{s.symbol}</span></Link>
+                          <span className="shrink-0 text-[11px] text-dim">{when(s)}</span>
+                        </div>
+                        <dl className="tnum mt-1 grid grid-cols-4 gap-2 text-xs">
+                          <div><dt className="text-dim">Buy near</dt><dd>₹{fmt.inr(s.levels?.entry)}</dd></div>
+                          <div><dt className="text-dim">Stop</dt><dd className="text-down">₹{fmt.inr(s.levels?.stop)}</dd></div>
+                          <div><dt className="text-dim">Target</dt><dd className="text-up">{s.levels?.target1 != null ? `₹${fmt.inr(s.levels.target1)}` : "Trailing"}</dd></div>
+                          <div><dt className="text-dim">Qty</dt><dd className="font-semibold">{s.sizing ? s.sizing.qty.toLocaleString("en-IN") : "—"}</dd></div>
+                        </dl>
+                        {live?.alerts[s.key] && <LiveLine row={live.alerts[s.key]} marketOpen={live.marketOpen} />}
+                        {s.note && <p className="mt-1 text-[11px] text-gold">{s.note}</p>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
+          <section>
+            <h3 className="mb-1 text-xs font-semibold uppercase text-muted">4. EMA 9/21 crossover (1-hour, alert only)</h3>
+            {hourlyLoading && !hourly ? <p className="text-xs text-muted">Checking the 1-hour cross…</p>
+              : !hourly ? <p className="text-xs text-muted">Scan to check the 1-hour cross.</p>
+              : !hourly.filter((a) => a.alert === "BUY").length ? <p className="text-xs text-muted">No 1-hour buy cross on the latest or previous candle.</p>
+              : (
+                <ul className="divide-y divide-line">
+                  {hourly.filter((a) => a.alert === "BUY").map((a) => (
+                    <li key={a.symbol} className="flex items-center justify-between py-2 text-sm">
+                      <span className="font-semibold">{a.symbol}</span>
+                      <span className="text-xs text-gold">BUY alert · {a.ago === 0 ? "latest candle" : "previous candle"}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+          </section>
+          {watch > 0 && <p className="text-xs text-muted"><Link to="/signals?type=WATCH" className="text-gold underline">{watch} watch alerts</Link> from the last scan.</p>}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 /** Every fresh buy or sell alert, one line each, newest first. */
 function AlertList({ kind, list, res, watch, live }: { kind: "BUY" | "EXIT"; list: Signal[]; res: ScanResult | null; watch: number; live: LiveBoard | null }) {
   const buy = kind === "BUY";
@@ -87,7 +149,7 @@ function AlertList({ kind, list, res, watch, live }: { kind: "BUY" | "EXIT"; lis
               <div className="flex items-baseline justify-between gap-3">
                 <Link to={`/charts?symbol=${s.symbol}&strategy=${s.strategyId}`} className="min-w-0 hover:text-gold">
                   <span className="font-semibold">{s.symbol}</span>
-                  <span className="ml-2 inline-flex items-center gap-1 text-xs text-muted"><StrategyDot id={s.strategyId} />{SHORT[s.strategyId] ?? s.strategyName}{s.tag ? `, ${s.tag}` : ""}</span>
+                  <span className="ml-2 inline-flex items-center gap-1 text-xs text-muted"><StrategyDot id={s.strategyId} />{SHORT[s.strategyId] ?? s.strategyName}{s.tag && s.strategyId !== "swing-improved" ? `, ${s.tag}` : ""}</span>
                 </Link>
                 <span className="shrink-0 text-[11px] text-dim">{when(s)}</span>
               </div>
