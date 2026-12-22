@@ -14,6 +14,7 @@ export interface DatasetInput {
   fundamentals?: FundamentalsTable | null;
   results?: ResultsCalendar | null;
   warnings?: string[];
+  liveDay?: number | null;
 }
 
 /** last[d] = index of the last bar on or before calendar day d, or -1. */
@@ -43,6 +44,7 @@ export function buildDataset(x: DatasetInput): Dataset {
     fundamentals: x.fundamentals ?? null,
     results: x.results ?? null,
     warnings: x.warnings ?? [],
+    liveDay: x.liveDay ?? null,
   };
 }
 

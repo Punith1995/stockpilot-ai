@@ -69,6 +69,8 @@ export interface Dataset {
   fundamentals: FundamentalsTable | null;
   results: ResultsCalendar | null;
   warnings: string[];
+  /** The day whose candle is still forming from live quotes (market open at the scan), else null. */
+  liveDay?: number | null;
 }
 
 /** How a swing entry's stop is set once the fill price is known: the highest of the candidates. */

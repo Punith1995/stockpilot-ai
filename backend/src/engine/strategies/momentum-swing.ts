@@ -200,6 +200,8 @@ function shortCrossAgo(e20: Float64Array, e50: Float64Array, i: number, window: 
   for (let k = 0; k < window && i - k >= 1; k++) if (crossedBelow(e20, e50, i - k)) return k;
   return -1;
 }
+/** True when candle i is today's candle and it is still forming from live quotes. */
+const formingToday = (ctx: { data: Dataset; d: number }, b: Bars, i: number) => ctx.data.liveDay != null && b.day[i] === ctx.data.liveDay && ctx.data.days[ctx.d] === ctx.data.liveDay;
 const crossText = (k: number, dir: "above" | "below") => `20 EMA crossed ${dir} the 50 EMA ${k === 0 ? "today" : "1 candle ago"}`;
 
 export const momentumSwingImproved = swingStrategy<SP, SS>({
@@ -222,6 +224,8 @@ export const momentumSwingImproved = swingStrategy<SP, SS>({
     const p = ctx.params;
     const c = b.c[i], a = s.atr[i];
     const score = Math.round(((s.e20[i] - s.e50[i]) / s.e50[i]) * 10000) / 100;
+    // today's candle is still forming while the market is open: the cross is checked on closed candles only
+    if (formingToday(ctx, b, i)) return { checks: [{ label: "Waiting for today's close: the 20/50 cross is checked on closed daily candles", pass: false, kind: "trigger" }], entry: null, watch: null, score };
     const up = crossAgo(s.e20, s.e50, i, EMA_WINDOW);
     const down = shortCrossAgo(s.e20, s.e50, i, EMA_WINDOW);
     // one alert per cross: skip when the same cross already passed the stop check on the candle before
@@ -250,7 +254,8 @@ export const momentumSwingImproved = swingStrategy<SP, SS>({
     if (downFires) return { checks, entry: null, score, watch: `SHORT alert: ${crossText(down, "below")} (${fmt(s.e20[i])} vs ${fmt(s.e50[i])}). Alert only, no trade is simulated.` };
     return { checks, entry: null, score, watch: null };
   },
-  exit(s, { i }) {
+  exit(s, { i, b, ctx }) {
+    if (formingToday(ctx, b, i)) return null;
     if (crossedBelow(s.e20, s.e50, i)) return { reason: "20 EMA crossed below the 50 EMA" };
     return null;
   },
