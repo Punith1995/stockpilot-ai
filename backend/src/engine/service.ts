@@ -356,7 +356,7 @@ export class Engine {
   /** The momentum row for one stock from the last scan (all numbers, also when it is not eligible). */
   momentumRow(symbol: string): (MomentumRow & { total: number }) | null {
     if (!this.scan || !this.scanData) return null;
-    const def = this.strategy("mfm-original");
+    const def = this.strategy("mfm-improved");
     const params = this.params(def.id);
     const prep = this.scan.preps.get(def.id) ?? def.prepare(this.scanData, params);
     if (!this.scan.preps.has(def.id)) this.scan.preps.set(def.id, prep);

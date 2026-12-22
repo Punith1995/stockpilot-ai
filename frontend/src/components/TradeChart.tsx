@@ -10,7 +10,7 @@ import { Empty, Select, fmt, tone } from "./ui";
 import type { BacktestChart, BacktestTradePosition, BacktestView } from "../types";
 
 /** The averages each strategy uses, shown by default. */
-const DEFAULT_OVERLAYS: Record<string, Overlay[]> = { "mfm-original": ["sma50", "sma200"], "swing-original": ["sma9", "sma21"], "ema-original": ["ema20", "ema50"], "mfm-improved": ["sma50", "sma200"], "swing-improved": ["sma9", "sma21"], "ema-improved": ["ema20", "ema50"] };
+const DEFAULT_OVERLAYS: Record<string, Overlay[]> = { "mfm-improved": ["sma50", "sma200"], "swing-improved": ["sma9", "sma21"], "ema-improved": ["ema20", "ema50"] };
 const CHOICES: Overlay[] = ["sma9", "sma21", "ema20", "ema50", "sma50", "sma200", "ema9", "ema21"];
 
 /** Short words for why a sell happened, for the arrow labels. */
