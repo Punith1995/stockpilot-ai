@@ -51,7 +51,7 @@ async function lists(symbols: string[]): Promise<IndexLists> {
   return l;
 }
 
-const NO_LIQ = { strategies: { "mfm-improved": { minTradedValueCr: 0 }, "swing-improved": { minTradedValueCr: 0 }, "ema-improved": { minTradedValueCr: 0 } } };
+const NO_LIQ = { strategies: { "mfm-improved": { minTradedValueCr: 0 }, "swing-improved": { minTradedValueCr: 0 } } };
 
 describe("daily scan", () => {
   it("replays the enabled strategies together and reports BUY, EXIT and WATCH alerts, positions, exposure, ranking and stock rows", async () => {
@@ -63,8 +63,8 @@ describe("daily scan", () => {
     const s = engine.scan!;
     expect(s.lastDay).toBe(end);
     expect(s.regime!.maPeriod).toBe(200);
-    expect(s.strategies.map((x) => x.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved", "ema-improved"]);
-    expect(s.strategies.map((x) => x.capitalShare)).toEqual([0.2, 0.2, 0.2, 0.4]);
+    expect(s.strategies.map((x) => x.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved"]);
+    expect(s.strategies.map((x) => x.capitalShare)).toEqual([0.2, 0.2, 0.2]);
     expect(s.signals.length).toBeGreaterThan(0);
     for (const x of s.signals) {
       expect(["BUY", "EXIT", "WATCH"]).toContain(x.type);
@@ -74,12 +74,12 @@ describe("daily scan", () => {
     expect(new Set(s.signals.map((x) => x.key)).size).toBe(s.signals.length);
     expect(s.exposure.openPositions).toBe(s.portfolioPositions.length);
     expect(s.portfolioPositions.length).toBeLessThanOrEqual(10);
-    expect(s.exposure.byStrategy.map((x) => x.places)).toEqual([2, 2, 2, 4]);
+    expect(s.exposure.byStrategy.map((x) => x.places)).toEqual([4, 3, 3]);
     // alerts are not limited by the portfolio: momentum alone may follow more stocks than its 5 places
     expect(s.positions.filter((p) => p.strategyId === "mfm-improved").length).toBeGreaterThanOrEqual(s.portfolioPositions.filter((p) => p.strategyId === "mfm-improved").length);
     expect(s.ranking.length).toBeGreaterThan(0);
     expect(s.stocks.length).toBe(53);
-    expect(s.stocks[0].strategies.length).toBe(4);
+    expect(s.stocks[0].strategies.length).toBe(3);
     const chart = await engine.chart("AAA");
     expect(chart.markerSource).toBe("scan");
     expect(chart.candles.length).toBe(300);
@@ -87,9 +87,8 @@ describe("daily scan", () => {
     const weekly = await engine.chart("AAA", "1W");
     expect(weekly.candles.length).toBeGreaterThan(50);
     const report = await engine.stock("AAA");
-    expect(report.strategies.map((x) => x.strategyId)).toEqual(["mfm-original", "mfm-improved", "swing-improved", "ema-improved"]);
+    expect(report.strategies.map((x) => x.strategyId)).toEqual(["mfm-original", "mfm-improved", "swing-improved"]);
     expect(report.strategies[1].checks.length).toBeGreaterThanOrEqual(3);
-    expect(report.strategies[3].checks.length).toBe(9);
     expect(report.momentum).not.toBeNull();
     // search by symbol, and a backtest of chosen stocks only
     expect((await engine.searchSymbols("aaa"))[0].symbol).toBe("AAA");
@@ -227,10 +226,10 @@ describe("API", () => {
     expect(res.body.kite.connected).toBe(false);
   });
 
-  it("lists the four configurations, each enabled with its capital share", async () => {
+  it("lists the three configurations, each enabled with its capital share", async () => {
     const res = await request(app).get("/api/v1/engine/strategies");
-    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved", "ema-improved"]);
-    expect(res.body.items.map((s: { capitalPct: number }) => s.capitalPct)).toEqual([20, 20, 20, 40]);
+    expect(res.body.items.map((s: { id: string }) => s.id)).toEqual(["mfm-original", "mfm-improved", "swing-improved"]);
+    expect(res.body.items.map((s: { capitalPct: number }) => s.capitalPct)).toEqual([20, 20, 20]);
     expect(res.body.items.every((s: { enabled: boolean }) => s.enabled)).toBe(true);
   });
 
@@ -243,7 +242,7 @@ describe("API", () => {
   });
 
   it("validates and applies settings, exports them and imports them back", async () => {
-    const bad = await request(app).put("/api/v1/engine/settings").set(H).send({ strategyControl: { "swing-improved": { capitalPct: 60 } } });
+    const bad = await request(app).put("/api/v1/engine/settings").set(H).send({ strategyControl: { "swing-improved": { capitalPct: 70 } } });
     expect(bad.status).toBe(400);
     expect(bad.body.error.message).toMatch(/100%/);
     expect((await request(app).put("/api/v1/engine/settings").set(H).send({ risk: { riskPerTradePct: 50 } })).status).toBe(400);
@@ -253,17 +252,17 @@ describe("API", () => {
     expect(ok.status).toBe(200);
     expect(ok.body.edited).toBe(true);
     expect(ok.body.settings.risk.maxOpenPositions).toBe(12);
-    await request(app).put("/api/v1/engine/strategies/ema-original/params").set(H).send({ params: { rsiMin: 55 } });
+    await request(app).put("/api/v1/engine/strategies/swing-improved/params").set(H).send({ params: { volMult: 1.8 } });
     const file = (await request(app).get("/api/v1/engine/settings/export")).body;
     expect(file.settings.capital).toBe(500000);
-    expect(file.strategyParams["ema-improved"].rsiMin).toBe(55);
+    expect(file.strategyParams["swing-improved"].volMult).toBe(1.8);
     await request(app).delete("/api/v1/engine/settings").set(H);
     expect((await request(app).get("/api/v1/engine/settings")).body.settings.capital).toBe(1000000);
     const back = await request(app).post("/api/v1/engine/settings/import").set(H).send(file);
     expect(back.status).toBe(200);
     expect(back.body.settings.universes.small).toBe(false);
-    const ema = (await request(app).get("/api/v1/engine/strategies")).body.items.find((x: { id: string }) => x.id === "ema-improved");
-    expect(ema.params.rsiMin).toBe(55);
+    const swing = (await request(app).get("/api/v1/engine/strategies")).body.items.find((x: { id: string }) => x.id === "swing-improved");
+    expect(swing.params.volMult).toBe(1.8);
     // a file from before the change still imports: the retired entries are left out, not carried over
     const old = { ...file, settings: { ...file.settings, strategyControl: { "mfm-improved": { enabled: true, capitalPct: 50 }, "trend-breakout": { enabled: true, capitalPct: 25 }, "ema-improved": { enabled: true, capitalPct: 25 } } }, strategyParams: { ...file.strategyParams, "trend-breakout": { rsMin: 80 } } };
     expect((await request(app).post("/api/v1/engine/settings/import").set(H).send(old)).status).toBe(200);
@@ -277,14 +276,14 @@ describe("API", () => {
     const off = { enabled: false, capitalPct: 0 };
     const control = (x: unknown) => (withoutRetiredStrategies(x) as { strategyControl: Record<string, unknown> }).strategyControl;
     expect(control({ strategyControl: { "mfm-improved": { enabled: true, capitalPct: 50 }, "trend-reversal": { enabled: false, capitalPct: 30 }, "ema-improved": { enabled: true, capitalPct: 20 } } })).toEqual({
-      "mfm-original": off, "mfm-improved": { enabled: true, capitalPct: 50 }, "swing-improved": off, "ema-improved": { enabled: true, capitalPct: 20 },
+      "mfm-original": off, "mfm-improved": { enabled: true, capitalPct: 50 }, "swing-improved": off,
     });
     expect(control({ strategyControl: { "mfm-improved": { enabled: true, capitalPct: 90 }, "ema-crossover": { enabled: true, capitalPct: 25 } } })).toEqual({
-      "mfm-original": off, "mfm-improved": { enabled: true, capitalPct: 90 }, "swing-improved": off, "ema-improved": off,
+      "mfm-original": off, "mfm-improved": { enabled: true, capitalPct: 90 }, "swing-improved": off,
     });
     // a retired original (swing-original) is dropped; mfm-original is active again and keeps its share
     expect(control({ strategyControl: { "mfm-original": { enabled: true, capitalPct: 50 }, "swing-original": { enabled: true, capitalPct: 25 } } })).toEqual({
-      "mfm-original": { enabled: true, capitalPct: 50 }, "mfm-improved": off, "swing-improved": off, "ema-improved": off,
+      "mfm-original": { enabled: true, capitalPct: 50 }, "mfm-improved": off, "swing-improved": off,
     });
     await request(app).delete("/api/v1/engine/settings").set(H);
   });
@@ -293,7 +292,7 @@ describe("API", () => {
     const scan = await request(app).post("/api/v1/engine/scan").set(H).send({});
     expect(scan.status).toBe(409);
     expect(scan.body.error.message).toMatch(/lists|Kite/);
-    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["ema-improved"] })).body.error.code).toBe("NO_HISTORY");
+    expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["ema-improved"] })).body.error.code).toBe("UNKNOWN_STRATEGY");
     expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["confluence"] })).status).toBe(404); // no such strategy
     expect((await request(app).post("/api/v1/engine/backtests").set(H).send({ strategies: ["swing-improved"], symbols: ["TCS"] })).status).toBe(409); // needs Kite for the prices
     expect((await request(app).get("/api/v1/engine/symbols?q=aaa")).body.items).toEqual([]);

@@ -39,11 +39,11 @@ const SCAN: ScanResponse = {
   result: {
     finishedAt: "2026-12-11T10:33:00Z", groups: ["large", "mid", "small"], lastDate: "2026-12-11", lookback: 2,
     regime: { close: 24500, changePct: 0.4, sma200: 23700, aboveSma200: true, maPeriod: 200, ma: 23700, aboveMa: true, multiplier: 1, filterEnabled: true },
-    strategies: [{ id: "mfm-improved", name: "Multi-factor momentum", number: 1, capitalShare: 0.5 }, { id: "swing-improved", name: "Momentum swing", number: 2, capitalShare: 0.25 }, { id: "ema-improved", name: "EMA trend confirmation", number: 3, capitalShare: 0.25 }],
+    strategies: [{ id: "mfm-improved", name: "Multi-factor momentum", number: 1, capitalShare: 0.5 }, { id: "swing-improved", name: "Momentum swing", number: 2, capitalShare: 0.25 }],
     signals: [
       sig({}),
-      sig({ strategyId: "ema-improved", strategyName: "EMA trend confirmation", strategyNumber: 3, symbol: "INFY", type: "BUY", tag: "Pullback", reason: "pulled back to the 20 EMA and closed back above it", levels: { entry: 1900, entryKind: "estimate", stop: 1850, target1: 2000, target2: 2050, targetsKind: "strategy", riskPerShare: 50, rewardRisk: 2 }, score: 12 }),
-      sig({ strategyId: "ema-improved", strategyName: "EMA trend confirmation", strategyNumber: 3, symbol: "HDFCBANK", type: "EXIT", reason: "9 EMA fell below the 21 EMA", levels: null, sizing: null, checks: [] }),
+      sig({ strategyId: "swing-improved", strategyName: "Momentum swing", strategyNumber: 2, symbol: "INFY", type: "BUY", tag: "Breakout", reason: "closed above the 10-day high on 1.5× volume", levels: { entry: 1900, entryKind: "estimate", stop: 1850, target1: 2000, target2: 2050, targetsKind: "strategy", riskPerShare: 50, rewardRisk: 2 }, score: 12 }),
+      sig({ strategyId: "swing-improved", strategyName: "Momentum swing", strategyNumber: 2, symbol: "HDFCBANK", type: "EXIT", reason: "20 EMA crossed below the 50 EMA", levels: null, sizing: null, checks: [] }),
       sig({ strategyId: "swing-improved", symbol: "LT", type: "WATCH", reason: "momentum rank 9, dipping (RSI(2) 14): buy on a close above today's high 3,610.00", levels: null, sizing: null, failed: [{ label: "No bullish EMA cross in the window", pass: false, kind: "trigger" }] }),
       sig({ symbol: "OLD", fresh: false, barsAgo: 30, date: "2026-10-28" }),
     ],
@@ -53,7 +53,7 @@ const SCAN: ScanResponse = {
     ranking: [{ symbol: "BEL", name: "Bharat Electronics", group: "large", sector: "Capital Goods", close: 320, eligible: true, rank: 1, score: 96, checks: [], m1: 0.03, m6: 0.4, m12: 0.8, m6x: 0.35, m12x: 0.7, rsNifty: 0.3, rsSector: 0.1, volAdj: 2, trend: 0.3, tradedValueCr: 400, avgVol20: 1e7, avgVol50: 9e6, quality: null }],
     rankingTotal: 87,
     stocks: [
-      { symbol: "TCS", name: "Tata Consultancy Services Ltd.", group: "large", sector: "Information Technology", close: 4000, changePct: 1.2, sma50: 3800, sma200: 3600, trend: "Uptrend", rsNifty: 12, rsPercentile: 88, momentumRank: 5, momentumScore: 80, strategies: [{ strategyId: "mfm-improved", status: "no", passed: 6, total: 8 }, { strategyId: "swing-improved", status: "BUY", passed: 9, total: 9 }, { strategyId: "ema-improved", status: "WATCH", passed: 9, total: 12 }] },
+      { symbol: "TCS", name: "Tata Consultancy Services Ltd.", group: "large", sector: "Information Technology", close: 4000, changePct: 1.2, sma50: 3800, sma200: 3600, trend: "Uptrend", rsNifty: 12, rsPercentile: 88, momentumRank: 5, momentumScore: 80, strategies: [{ strategyId: "mfm-improved", status: "no", passed: 6, total: 8 }, { strategyId: "swing-improved", status: "BUY", passed: 9, total: 9 }, ] },
     ],
     skipped: [], warnings: ["Today's index members are used for every past date (survivorship bias)."],
   },
@@ -65,7 +65,7 @@ const SETTINGS: Settings = {
   risk: { riskPerTradePct: 1, maxPositionPct: 20, maxSectorPct: 25, maxOpenPositions: 10, regimeFilter: { enabled: true, maPeriod: 200, exposureMultiplier: 0.5 } },
   costs: { brokeragePct: 0, brokerageMaxPerOrder: 0, sttPct: 0.1, exchangePct: 0.00307, sebiPerCrore: 10, ipftPerCrore: 0.01, stampBuyPct: 0.015, gstPct: 18, dpPerSell: 15.34, slippageBps: 10 },
   universes: { large: true, mid: true, small: true },
-  strategyControl: { "mfm-improved": { enabled: true, capitalPct: 40 }, "swing-improved": { enabled: true, capitalPct: 20 }, "ema-improved": { enabled: true, capitalPct: 40 } },
+  strategyControl: { "mfm-improved": { enabled: true, capitalPct: 40 }, "swing-improved": { enabled: true, capitalPct: 60 } },
   backtest: { riskFreePct: 6.5 },
 };
 
@@ -77,9 +77,10 @@ function mockApi(opts: { scan?: boolean; ranked?: boolean; edited?: boolean } = 
     if (url.includes("/engine/chart/")) return new Response(JSON.stringify({ error: { code: "NO_HISTORY", message: "Load price history first." } }), { status: 409, headers: { "Content-Type": "application/json" } });
     if (url.includes("/engine/symbols")) return json({ items: [{ symbol: "TATAMOTORS", name: "Tata Motors Ltd.", group: "large", sector: "Automobile", inLists: true }, { symbol: "TATAELXSI", name: "Tata Elxsi Ltd.", group: "mid", sector: "Information Technology", inLists: true }] });
     if (url.includes("/engine/scan")) return json(opts.scan === false ? { job: null, result: null, note: "" } : SCAN);
+    if (url.includes("/engine/hourly-alerts")) return json({ asOf: "2026-12-11T10:00:00Z", timeframe: "1 hour", checked: 2, alerts: [], failed: [] });
     if (url.includes("/engine/live")) return json({ asOf: "2026-12-11T10:00:00Z", scannedAt: "2026-12-11T09:00:00Z", marketOpen: false, note: "The market is closed, so these are the last traded prices.", prices: {}, alerts: {} });
-    if (url.includes("/engine/leaderboard")) return json({ result: opts.ranked ? { rows: [row("swing-improved", "Momentum swing", 1, "top"), row("mfm-improved", "Multi-factor momentum", 2, "top"), row("ema-improved", "EMA trend confirmation", null, "unqualified")], from: "2016-12-09", to: "2026-12-11", years: 10, warnings: [], finishedAt: "2026-12-11T11:00:00Z", benchmark: { name: "NIFTY 50", totalReturnPct: 180, cagrPct: 10.8, maxDrawdownPct: 38 } } : null });
-    if (url.includes("/engine/strategies")) return json({ items: [strategy(1, "mfm-improved", "Multi-factor momentum"), strategy(2, "swing-improved", "Momentum swing"), strategy(3, "ema-improved", "EMA trend confirmation")], note: "" });
+    if (url.includes("/engine/leaderboard")) return json({ result: opts.ranked ? { rows: [row("swing-improved", "Momentum swing", 1, "top"), row("mfm-improved", "Multi-factor momentum", 2, "top")], from: "2016-12-09", to: "2026-12-11", years: 10, warnings: [], finishedAt: "2026-12-11T11:00:00Z", benchmark: { name: "NIFTY 50", totalReturnPct: 180, cagrPct: 10.8, maxDrawdownPct: 38 } } : null });
+    if (url.includes("/engine/strategies")) return json({ items: [strategy(1, "mfm-improved", "Multi-factor momentum"), strategy(2, "swing-improved", "Momentum swing")], note: "" });
     if (url.includes("/engine/settings/export")) return json({ app: "StockPilot AI", version: 2, settings: SETTINGS, strategyParams: {} });
     if (url.includes("/engine/settings")) return json({ settings: SETTINGS, edited: opts.edited ?? false, method: init?.method });
     if (url.includes("/engine/data")) return json({ symbols: 0, indexBars: 0, firstDate: null, lastDate: null, years: 0, updatedAt: null, job: null, suspectGaps: [], suspectGapCount: 0, reference: [], universes: [], note: "In memory." });
@@ -161,7 +162,7 @@ describe("pages", () => {
     expect(within(buyPanel).getAllByText("Stop").length).toBe(2);
     const sellPanel = screen.getByRole("heading", { name: "Sell alerts" }).closest("section")!;
     expect(within(sellPanel).getByText("HDFCBANK")).toBeInTheDocument();
-    expect(within(sellPanel).getByText(/9 EMA fell below the 21 EMA/)).toBeInTheDocument();
+    expect(within(sellPanel).getByText(/20 EMA crossed below the 50 EMA/)).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "BEL" }).length).toBeGreaterThan(0);
     expect(screen.queryByText(/paper/i)).toBeNull();
   });
@@ -212,8 +213,8 @@ describe("pages", () => {
     expect(await screen.findByText("NIFTY 50 bought and held")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Load 11 years" })).toBeDisabled();
     expect(await screen.findByRole("radio", { name: /1\. Multi-factor momentum/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: /3\. EMA trend confirmation/ }));
-    expect(screen.getByText("EMA trend confirmation rules.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /2\. Momentum swing/ }));
+    expect(screen.getByText("Momentum swing rules.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "All three together" }));
     expect(screen.getByText(/share one account/)).toBeInTheDocument();
     expect(screen.getByLabelText("Capital (₹)")).toHaveValue(1000000);
@@ -243,7 +244,6 @@ describe("pages", () => {
     const tcs = within(table).getByRole("button", { name: "TCS" }).closest("tr")!;
     expect(within(tcs).getByText("Uptrend")).toBeInTheDocument();
     expect(within(tcs).getByText("Buy")).toBeInTheDocument();
-    expect(within(tcs).getByText("Watch")).toBeInTheDocument();
     expect(within(tcs).getByText("6/8")).toBeInTheDocument();
   });
 

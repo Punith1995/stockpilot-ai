@@ -47,6 +47,11 @@ export class KiteData {
     return this.call(async (k, t) => (await this.hist.fetchCandles(k, t, symbol, "D", days)).candles);
   }
 
+  /** Hourly candles (Kite 60-minute) for the live 1-hour alert. */
+  async fetchHourly(symbol: string, days = 30) {
+    return this.call(async (k, t) => (await this.hist.fetchCandles(k, t, symbol, "60", days)).candles);
+  }
+
   fetchIndexDaily(name: string, days: number): Promise<Candle[]> {
     return this.call(async (k, t) => (await this.hist.fetchIndexCandles(k, t, name, "D", days)).candles);
   }

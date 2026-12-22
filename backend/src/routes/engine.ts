@@ -17,6 +17,7 @@ import type { ScanSignal } from "../engine/scan.js";
 import { AppError } from "../utils/errors.js";
 import { marketOpen } from "./core.js";
 import type { KiteData } from "../data/kite-data.js";
+import { hourlyEmaCross, type HourlyCross } from "../engine/hourly.js";
 import { buildLiveAlerts, livePrice, type LivePrice, type LiveAlertRow } from "../engine/live.js";
 
 const idParam = z.string().regex(/^[a-z0-9-]{1,40}$/);
@@ -183,6 +184,30 @@ export function createEngineRouter({ env, engine, kiteData }: { env: Env; engine
       const prices = Object.fromEntries(Object.entries(quotes).map(([sym, q]) => [sym, livePrice(q)]));
       const alerts = scan ? buildLiveAlerts(scan.signals, scan.positions, quotes) : {};
       res.json({ ...base, note: open ? null : "The market is closed, so these are the last traded prices.", prices, alerts });
+    } catch (e) { next(e); }
+  });
+
+  /**
+   * Live 1-hour EMA 9/21 cross for the last scan's stocks (or the symbols asked for, at most 100 at a time).
+   * Alerts only: nothing is bought or sold. Checked one stock at a time to stay under Kite's request limit.
+   */
+  r.get("/engine/hourly-alerts", async (req, res, next) => {
+    try {
+      const asked = typeof req.query.symbols === "string" ? req.query.symbols.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) : [];
+      if (asked.some((x) => !symbolParam.safeParse(x).success)) throw new AppError(400, "BAD_SYMBOL", "Use NSE symbols, such as TENNIND");
+      const scan = engine.scan;
+      const symbols = [...new Set(asked.length ? asked : (scan ? scan.stocks.map((x) => x.symbol) : []))].slice(0, 100);
+      if (!symbols.length) return res.json({ asOf: new Date().toISOString(), note: "Run a scan first, or ask for symbols.", alerts: [], checked: 0, failed: [] });
+      const alerts: (HourlyCross & { symbol: string })[] = [];
+      const failed: string[] = [];
+      for (const symbol of symbols) {
+        try {
+          const cross = hourlyEmaCross(await kiteData.fetchHourly(symbol));
+          if (cross.alert) alerts.push({ symbol, ...cross });
+        } catch { failed.push(symbol); }
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+      res.json({ asOf: new Date().toISOString(), timeframe: "1 hour", rule: "EMA 9 crosses EMA 21 on the latest hourly candle or the one before", checked: symbols.length, alerts, failed });
     } catch (e) { next(e); }
   });
 
