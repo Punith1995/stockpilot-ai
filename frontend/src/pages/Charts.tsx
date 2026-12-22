@@ -23,7 +23,6 @@ const DEFAULTS: Record<string, { overlays: Overlay[]; panes: PaneKey[] }> = {
   "mfm-original": { overlays: ["sma50", "sma200"], panes: ["rsi"] },
   "mfm-improved": { overlays: ["sma50", "sma200"], panes: ["rsi"] },
   "swing-improved": { overlays: ["sma9", "sma21"], panes: ["rsi"] },
-  "ema-improved": { overlays: ["ema20", "ema50"], panes: ["rsi", "macd"] },
 };
 const narrow = () => typeof window !== "undefined" && window.innerWidth < 640;
 

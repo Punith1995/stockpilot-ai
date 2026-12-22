@@ -6,7 +6,7 @@ import type { EngineConfig } from "../config.js";
 import type { ParamValue, Params, StrategyDef } from "../strategy.js";
 import { multiFactorMomentumOriginal, multiFactorMomentumImproved } from "./momentum.js";
 import { momentumSwingOriginal, momentumSwingImproved } from "./momentum-swing.js";
-import { emaCross, emaTrendImproved } from "./ema-cross.js";
+import { emaCross } from "./ema-cross.js";
 
 /**
  * Every configuration the engine knows, originals included. The originals are kept as the rule
@@ -14,15 +14,15 @@ import { emaCross, emaTrendImproved } from "./ema-cross.js";
  */
 export const ALL_CONFIGURATIONS: StrategyDef[] = [
   multiFactorMomentumOriginal, momentumSwingOriginal, emaCross,
-  multiFactorMomentumImproved, momentumSwingImproved, emaTrendImproved,
+  multiFactorMomentumImproved, momentumSwingImproved,
 ].map((s) => s as unknown as StrategyDef);
 
 /**
  * The strategies the app runs, in the order shown: 1 multi-factor momentum (original), 2 multi-factor
- * momentum (improved), 3 momentum swing (improved), 4 EMA trend confirmation (improved). Each has its own
+ * momentum (improved), 3 momentum swing (improved). The EMA 9/21 1-hour alert is live only (hourly.ts). Each has its own
  * parameters, signals, backtests and switch.
  */
-export const STRATEGIES: StrategyDef[] = [multiFactorMomentumOriginal, multiFactorMomentumImproved, momentumSwingImproved, emaTrendImproved].map((s) => s as unknown as StrategyDef);
+export const STRATEGIES: StrategyDef[] = [multiFactorMomentumOriginal, multiFactorMomentumImproved, momentumSwingImproved].map((s) => s as unknown as StrategyDef);
 
 export function registerStrategy(def: StrategyDef): void {
   if (STRATEGIES.some((s) => s.id === def.id)) throw new Error(`Strategy ${def.id} is already registered`);

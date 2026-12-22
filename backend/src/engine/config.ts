@@ -65,7 +65,6 @@ export const engineConfigSchema = z.object({
     "mfm-original": control(20),
     "mfm-improved": control(20),
     "swing-improved": control(20),
-    "ema-improved": control(40),
   }).default({}),
   ranking: z.object({
     minPositions: z.number().int().min(1).default(20), // fewer closed trades than this is too little evidence to rank (spec: at least 20, preferably 100)
@@ -79,7 +78,7 @@ export type EngineConfig = z.infer<typeof engineConfigSchema>;
 export type CostConfig = EngineConfig["costs"];
 export type RiskConfig = EngineConfig["risk"];
 export type StrategyId = keyof EngineConfig["strategyControl"];
-export const STRATEGY_IDS: StrategyId[] = ["mfm-original", "mfm-improved", "swing-improved", "ema-improved"];
+export const STRATEGY_IDS: StrategyId[] = ["mfm-original", "mfm-improved", "swing-improved"];
 
 export const CONFIG_URL = new URL("../../config/engine.json", import.meta.url);
 
@@ -127,7 +126,7 @@ export const settingsPatchSchema = z.object({
     ipftPerCrore: n(0, 100), stampBuyPct: n(0, 1), gstPct: n(0, 50), dpPerSell: n(0, 100), slippageBps: n(0, 200),
   }).partial().strict(),
   universes: z.object({ large: z.boolean(), mid: z.boolean(), small: z.boolean() }).partial().strict(),
-  strategyControl: z.object({ "mfm-original": ctlPatch, "mfm-improved": ctlPatch, "swing-improved": ctlPatch, "ema-improved": ctlPatch }).partial().strict(),
+  strategyControl: z.object({ "mfm-original": ctlPatch, "mfm-improved": ctlPatch, "swing-improved": ctlPatch }).partial().strict(),
   backtest: z.object({ riskFreePct: n(0, 20) }).partial().strict(),
 }).partial().strict();
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;

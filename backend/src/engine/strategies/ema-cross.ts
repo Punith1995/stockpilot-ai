@@ -162,12 +162,3 @@ export const emaCross = swingStrategy<XP, XS>({
     return hc - p.trailAtr * s.atr[i];
   },
 });
-
-/** The improved version: the same stop, target and exit code, entered on the EMA trend instead of the cross. */
-export const emaTrendImproved = {
-  ...emaCross,
-  id: "ema-improved",
-  name: "EMA trend confirmation – Improved",
-  summary: "Buy when the 20 EMA is above the 50 EMA, the 50 EMA is rising over 10 days, the close is above the 20 EMA, RSI(14) is between 55 and 70, ADX(14) is above 20, volume is at least 1.3× the 20-day average, traded value is at least ₹5 crore and NIFTY 50 is above its 50-day SMA. One alert, on the first candle where all of these hold. Stop 2 ATR (max 8%); half at 2R, the rest at 3R; sell when the 20 EMA crosses below the 50 EMA or the close falls below the 50 EMA.",
-  defaults: { ...EMA_CROSS_DEFAULTS, mode: "trend", rsiMin: 55, rsiMax: 70, adxMin: 20, slowRisingDays: 10, volMult: 1.3, niftyTrend: true },
-};
