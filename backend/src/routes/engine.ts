@@ -17,7 +17,7 @@ import type { ScanSignal } from "../engine/scan.js";
 import { AppError } from "../utils/errors.js";
 import { marketOpen } from "./core.js";
 import type { KiteData } from "../data/kite-data.js";
-import { hourlyEmaCross, type HourlyCross } from "../engine/hourly.js";
+import { closedCandles, hourlyEmaCross, type HourlyCross } from "../engine/hourly.js";
 import { backtestHourlyCross } from "../engine/hourly-backtest.js";
 import { buildLiveAlerts, livePrice, type LivePrice, type LiveAlertRow } from "../engine/live.js";
 
@@ -221,7 +221,7 @@ export function createEngineRouter({ env, engine, kiteData }: { env: Env; engine
       if (!symbolParam.safeParse(symbol).success) throw new AppError(400, "BAD_SYMBOL", "Ask for one NSE symbol, such as TCS");
       const years = Math.min(10, Math.max(1, Number(req.query.years ?? 3) || 3));
       const candles = await kiteData.fetchHourly(symbol, Math.round(years * 365));
-      res.json({ symbol, years, ...backtestHourlyCross(candles) });
+      res.json({ symbol, years, ...backtestHourlyCross(closedCandles(candles)) });
     } catch (e) { next(e); }
   });
 

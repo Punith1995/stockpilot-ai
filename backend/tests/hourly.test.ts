@@ -26,3 +26,17 @@ describe("hourly EMA 9/21 cross", () => {
     expect(buys).toBeLessThanOrEqual(2);
   });
 });
+
+describe("closed hourly candles only", () => {
+  it("ignores a candle that is still forming", () => {
+    const flat = Array.from({ length: 60 }, () => 100);
+    const up = Array.from({ length: 40 }, (_, i) => 100 + i * 2);
+    const cs = candles([...flat, ...up]);
+    const lastStart = cs[cs.length - 1].time;
+    // at a time inside the last candle's hour, that candle is not used: the result matches the candles before it
+    const inside = lastStart + 10 * 60_000;
+    const before = hourlyEmaCross(cs.slice(0, -1), inside);
+    const withForming = hourlyEmaCross(cs, inside);
+    expect(withForming).toEqual(before);
+  });
+});
