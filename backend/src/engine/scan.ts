@@ -283,7 +283,10 @@ export async function runScan(cfg: EngineConfig, data: Dataset, strategies: Scan
     }
     // the strongest setups first; a long watchlist is not useful
     watch.sort((a, b) => (b.ev.score ?? -Infinity) - (a.ev.score ?? -Infinity));
-    for (const { sym, ev } of watch.slice(0, MAX_WATCH)) {
+    // SELL alerts (bearish EMA crosses) score below the others, so they are kept apart from the cap
+    const isSell = (ev: Evaluation) => (ev.watch ?? "").startsWith("SELL alert");
+    const shown = [...watch.filter((w) => isSell(w.ev)), ...watch.filter((w) => !isSell(w.ev)).slice(0, MAX_WATCH)];
+    for (const { sym, ev } of shown) {
       push({ strategyId: inst.def.id, symbol: sym, type: "WATCH", day: lastDay, barsAgo: 0, reason: ev.watch!, tag: null, close: r2(closeAt(sym, lastD)), changePct: changeAt(sym, lastD), levels: null, sizing: null, score: n2(ev.score), checks: ev.checks, note: null, remainingQty: null });
     }
     evals.set(inst.def.id, m);

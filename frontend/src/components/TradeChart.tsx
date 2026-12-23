@@ -22,6 +22,7 @@ export function exitWord(reason: string): string {
   if (r.includes("second target")) return "target 2";
   if (r.startsWith("time exit")) return "time";
   if (r.startsWith("rebalance")) return "rebalance";
+  if (r.includes("crossed below")) return "EMA cross down";
   return "exit rule";
 }
 
@@ -64,6 +65,7 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
   const marks: TradeMark[] = useMemo(() => {
     if (!d) return [];
     const out: TradeMark[] = [];
+    const soldOn = new Set(positions.flatMap((p) => p.exits.map((x) => x.date)));
     positions.forEach((p, k) => {
       const on = k === sel;
       const bi = indexOf(p.entryDate);
@@ -73,6 +75,11 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
         if (si >= 0) out.push({ time: d.candles[si].time, side: "sell", text: on ? `Sell ${px(x.price)} (${exitWord(x.reason)})` : "S", strong: on });
       }
     });
+    // SELL signals: every bearish EMA cross, unless a trade already sold on that day
+    for (const x of d.sellCrosses ?? []) {
+      const si = indexOf(candleDate(x.time));
+      if (si >= 0 && !soldOn.has(candleDate(x.time))) out.push({ time: d.candles[si].time, side: "sell", text: "EMA sell" });
+    }
     return out;
   }, [d, positions, sel, indexOf]);
   const levels: PriceLevel[] = useMemo(() => {

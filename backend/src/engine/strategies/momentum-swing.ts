@@ -279,6 +279,23 @@ export const emaCrossSwing = (cfg: EmaCrossConfig) => {
 
 const DAILY_SUMMARY = (fast: number, slow: number) => `Buy alert when the ${fast}-day EMA crosses above the ${slow}-day EMA on the closed daily candle today or 1 candle ago, with the stop 1.5 ATR below entry (max 6%). Half is sold at 1.5R, the rest at 3R or on a trailing stop. Sold when the ${fast} EMA crosses below the ${slow} EMA, or after 10 days. Short alert: the ${fast} EMA crossing below the ${slow} EMA shows as an alert only; no short trade is simulated. Checked on closed candles only.`;
 
+/** The two daily EMA strategies and their pairs (fast, slow). */
+export const EMA_CROSS_STRATEGIES = [
+  { id: "swing-improved", fast: 20, slow: 50 },
+  { id: "ema-daily-9-21", fast: 9, slow: 21 },
+] as const;
+
+/**
+ * Indexes of the candles on which the fast EMA crosses below the slow EMA (a SELL cross). The same cross the
+ * SELL alerts and the exits use, so the charts show every sell signal, held or not.
+ */
+export function emaCrossDowns(b: Bars, fast: number, slow: number): number[] {
+  const e1 = ema(b.c, fast), e2 = ema(b.c, slow);
+  const out: number[] = [];
+  for (let i = slow; i < b.length; i++) if (crossedBelow(e1, e2, i)) out.push(i);
+  return out;
+}
+
 export const momentumSwingImproved = emaCrossSwing({
   id: "swing-improved",
   name: "EMA 20/50 crossover – Daily",
