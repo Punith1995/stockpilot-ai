@@ -33,7 +33,7 @@ const chart: BacktestChart = {
       exits: [{ date: iso(74), price: 165, qty: 30, reason: "stop", netPnl: -190 }], netPnl: -190, returnPct: -3.7, daysHeld: 4 },
   ],
 };
-const view = { strategies: [{ id: "ema-improved", name: "EMA 20/50 crossover", params: {}, capitalShare: 1 }], run: { trades: [], traded: [{ symbol: "TCS", trades: 2, netPnl: 250, open: false }, { symbol: "INFY", trades: 1, netPnl: -90, open: false }] } } as unknown as BacktestView;
+const view = { strategies: [{ id: "ema-improved", name: "EMA 20/50 crossover", params: {}, capitalShare: 1 }], run: { from: "2026-01-01", to: "2026-04-30", trades: [], traded: [{ symbol: "TCS", trades: 2, netPnl: 250, open: false }, { symbol: "INFY", trades: 1, netPnl: -90, open: false }] } } as unknown as BacktestView;
 
 describe("trade chart", () => {
   it("names each kind of sell", () => {

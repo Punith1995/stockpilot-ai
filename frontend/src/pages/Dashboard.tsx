@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
@@ -66,6 +67,7 @@ export function Dashboard() {
       <div className="mt-4"><AlertTrades res={res} live={liveBoard} /></div>
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <StrategyOverview res={res} />
+        <InvestNow res={res} />
         <TopRanked res={res} />
       </div>
       <div className="mt-4"><Positions res={res} /></div>
@@ -266,6 +268,39 @@ function AlertTrades({ res, live }: { res: ScanResult | null; live: LiveBoard | 
             ))}</tbody>
           </table>
         </div>
+      )}
+    </Panel>
+  );
+}
+
+/** Fresh buy alerts ranked by score: as many as the places allow, with the capital split equally between them. */
+function InvestNow({ res }: { res: ScanResult | null }) {
+  const [capital, setCapital] = useState(() => Number(localStorage.getItem("invest-capital")) || 100000);
+  const save = (v: number) => { setCapital(v); localStorage.setItem("invest-capital", String(v)); };
+  const places = Math.max(1, res?.exposure.maxOpenPositions ?? 5);
+  const ranked = (res?.signals ?? []).filter((s) => s.fresh && s.type === "BUY" && s.close > 0).sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity));
+  const picks = ranked.slice(0, places);
+  const each = picks.length ? capital / picks.length : 0;
+  const shares = picks.map((s) => Math.floor(each / s.close));
+  const spent = picks.reduce((sum, s, k) => sum + shares[k] * s.close, 0);
+  return (
+    <Panel title="Invest now" aside={<span className="text-xs text-muted">Rule-based, not advice</span>}>
+      <label className="flex flex-wrap items-center gap-2 text-sm">Capital ₹
+        <input type="number" min={0} step={1000} value={capital} onChange={(e) => save(Math.max(0, Number(e.target.value) || 0))} className="tnum w-36 rounded-md border border-line bg-transparent px-2 py-1" aria-label="Capital in rupees" />
+      </label>
+      {!res ? <Empty>Run a scan to see the buy alerts.</Empty> : !picks.length ? <Empty>No fresh buy alerts from the last scan, so nothing to invest in right now.</Empty> : (
+        <>
+          <p className="mt-2 text-xs text-muted">The top {picks.length} fresh buy alerts by score ({places} places allowed), with the capital split equally. Shares are whole, at the last scan's close. A score or a backtest does not guarantee a result.</p>
+          <ul className="mt-2 divide-y divide-line text-sm">
+            {picks.map((s, k) => (
+              <li key={s.key} className="flex flex-wrap items-baseline justify-between gap-x-3 py-2">
+                <span><span className="font-semibold">{s.symbol}</span> <span className="text-xs text-muted">{SHORT[s.strategyId] ?? s.strategyId}</span></span>
+                <span className="tnum">{shares[k].toLocaleString("en-IN")} sh at ₹{fmt.inr(s.close, 2)} = ₹{fmt.inr(shares[k] * s.close, 0)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-dim">₹{fmt.inr(capital - spent, 0)} left over after whole shares.</p>
+        </>
       )}
     </Panel>
   );

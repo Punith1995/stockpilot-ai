@@ -614,9 +614,9 @@ export class Engine {
     if (!b || !b.length) throw new AppError(409, "NO_HISTORY", `The prices behind this backtest are no longer loaded (the server restarted). Run the backtest again to see ${symbol} on the chart.`);
     const indexAt = (day: number) => { let lo = 0, hi = b.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (b.day[m] < day) lo = m + 1; else hi = m; } return lo; };
     const firstDay = Math.min(...trades.map((t) => t.entryDay), ...open.map((o) => o.entryDay));
-    const lastDay = Math.max(...trades.map((t) => t.exitDay), ...open.map(() => result.run.toDay));
-    const from = Math.max(0, indexAt(firstDay) - 80);
-    const to = Math.min(b.length - 1, indexAt(lastDay) + 30);
+    // the whole test period (plus a warm-up for the averages), not only the trades
+    const from = Math.max(0, indexAt(result.run.fromDay) - 80);
+    const to = Math.min(b.length - 1, indexAt(result.run.toDay) + 30);
     const slice = <T extends ArrayLike<number>>(a: T) => Array.from(a).slice(from, to + 1).map((v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null));
     const names = Object.fromEntries(STRATEGIES.map((x) => [x.id, x.name]));
     const byId = new Map<string, typeof trades>();
