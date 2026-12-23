@@ -26,6 +26,7 @@ const flat = candles.map(() => 100);
 const chart: BacktestChart = {
   symbol: "TCS", name: "Tata Consultancy Services Ltd.", sector: "IT", from: "2016-01-01", to: "2026-12-11", note: null, candles,
   ema9: flat, ema20: flat, ema21: flat, ema50: flat, sma9: flat, sma21: flat, sma50: flat, sma200: flat,
+  sellCrosses: [],
   positions: [
     { positionId: "P1", strategyId: "ema-improved", strategyName: "EMA 20/50 crossover", tag: "Pullback", open: false, entryDate: iso(20), entryPrice: 121, qty: 40, initialStop: 115, target1: 130, target2: 139,
       exits: [{ date: iso(30), price: 130, qty: 20, reason: "target", netPnl: 170 }, { date: iso(40), price: 135, qty: 20, reason: "trailing stop", netPnl: 270 }], netPnl: 440, returnPct: 9.1, daysHeld: 20 },
