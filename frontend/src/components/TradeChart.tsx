@@ -53,14 +53,12 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
   const cur: BacktestTradePosition | undefined = positions[sel];
 
 
-  // the 1-year window ending at the last candle, like the 1-hour chart
   const pair: [Overlay, Overlay] = PAIRS[cur?.strategyId ?? positions[0]?.strategyId ?? ""] ?? PAIRS["swing-improved"];
+  // the test period, from its first day (the warm-up before it is left out)
+  const [hidden, setHidden] = useState<string[]>([]);
   const view = useMemo(() => {
     if (!d || !d.candles.length) return null;
-    const end = candleDate(d.candles[d.candles.length - 1].time);
-    const start = new Date(`${end}T00:00:00Z`);
-    start.setUTCFullYear(start.getUTCFullYear() - 1);
-    const from = start.toISOString().slice(0, 10);
+    const from = r.run.from.slice(0, 10);
     const k = Math.max(0, d.candles.findIndex((c) => candleDate(c.time) >= from));
     const candles = d.candles.slice(k);
     return {
@@ -69,8 +67,8 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
       a: (d[pair[0] as keyof BacktestChart] as (number | null)[]).slice(k),
       b: (d[pair[1] as keyof BacktestChart] as (number | null)[]).slice(k),
     };
-  }, [d, pair]);
-  const lines: Line[] = useMemo(() => (view ? pair.map((k, n) => ({ name: OVERLAYS[k].label, color: OVERLAYS[k].color, width: OVERLAYS[k].width, values: n === 0 ? view.a : view.b })) : []), [view, pair]);
+  }, [d, pair, r.run.from]);
+  const lines: Line[] = useMemo(() => (view ? pair.flatMap((k, n) => hidden.includes(k) ? [] : [{ name: OVERLAYS[k].label, color: OVERLAYS[k].color, width: OVERLAYS[k].width, values: n === 0 ? view.a : view.b }]) : []), [view, pair, hidden]);
   // candle index of a date in the window, or -1 when the date is outside it
   const at = useMemo(() => (iso: string) => {
     const dates = view?.dates ?? [];
@@ -112,6 +110,14 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
 
       {!symbol ? <Empty>Choose a stock, or tap a stock in the trades below.</Empty> : q.isLoading ? <p className="py-20 text-center text-sm text-muted">Loading {symbol}…</p> : q.error ? <ErrorLine error={q.error} /> : d && (
         <>
+          <div className="mb-2 flex flex-wrap gap-1.5 text-xs">
+            {pair.map((k) => (
+              <button key={k} type="button" aria-pressed={!hidden.includes(k)} onClick={() => setHidden(hidden.includes(k) ? hidden.filter((x) => x !== k) : [...hidden, k])}
+                className={`inline-flex items-center gap-1.5 rounded-chip border px-2 py-1 ${hidden.includes(k) ? "border-line/60 text-dim" : "border-line bg-raised text-fg"}`}>
+                <span className="h-0.5 w-3 rounded" style={{ background: OVERLAYS[k].color }} aria-hidden="true" />{OVERLAYS[k].label}
+              </button>
+            ))}
+          </div>
           <PriceChart candles={view?.candles ?? []} lines={lines} tradeMarks={marks} height={height} />
 
           <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted" aria-label="Chart key">

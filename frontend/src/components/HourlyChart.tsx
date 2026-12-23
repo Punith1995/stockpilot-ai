@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { Empty, fmt } from "./ui";
@@ -27,10 +27,15 @@ export function HourlyChart({ symbol, days = 60 }: { symbol: string; days?: numb
     staleTime: 5 * 60_000,
   });
   const d = q.data;
-  const lines: Line[] = useMemo(() => (d ? [
-    { name: OVERLAYS.ema9.label, color: OVERLAYS.ema9.color, width: 1, values: d.ema9 },
-    { name: OVERLAYS.ema21.label, color: OVERLAYS.ema21.color, width: 1, values: d.ema21 },
-  ] : []), [d]);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const lines: Line[] = useMemo(() => {
+    if (!d) return [];
+    const all: { k: "ema9" | "ema21"; line: Line }[] = [
+      { k: "ema9", line: { name: OVERLAYS.ema9.label, color: OVERLAYS.ema9.color, width: 1, values: d.ema9 } },
+      { k: "ema21", line: { name: OVERLAYS.ema21.label, color: OVERLAYS.ema21.color, width: 1, values: d.ema21 } },
+    ];
+    return all.filter((x) => !hidden.includes(x.k)).map((x) => x.line);
+  }, [d, hidden]);
   const markers: ChartMarker[] = useMemo(() => (d ? d.markers.map((m) => ({ time: m.time, day: candleDate(m.time), strategyId: m.strategyId, action: m.action, reason: m.reason })) : []), [d]);
   const recent = [...markers].sort((a, b) => b.time - a.time).slice(0, 10);
 
@@ -39,6 +44,14 @@ export function HourlyChart({ symbol, days = 60 }: { symbol: string; days?: numb
   if (!d) return <Empty>Type an NSE symbol above. Hourly charts need Kite to be connected.</Empty>;
   return (
     <>
+      <div className="mb-2 flex flex-wrap gap-1.5 text-xs">
+        {(["ema9", "ema21"] as const).map((k) => (
+          <button key={k} type="button" aria-pressed={!hidden.includes(k)} onClick={() => setHidden(hidden.includes(k) ? hidden.filter((x) => x !== k) : [...hidden, k])}
+            className={`inline-flex items-center gap-1.5 rounded-chip border px-2 py-1 ${hidden.includes(k) ? "border-line/60 text-dim" : "border-line bg-raised text-fg"}`}>
+            <span className="h-0.5 w-3 rounded" style={{ background: OVERLAYS[k].color }} aria-hidden="true" />{OVERLAYS[k].label}
+          </button>
+        ))}
+      </div>
       <PriceChart candles={d.candles} lines={lines} markers={markers} height={narrow() ? 320 : 460} />
       <p className="mt-2 text-xs text-muted">
         Hourly candles, last {d.days} days, closed candles only. Green arrows are BUY crosses (EMA 9 above EMA 21) and red arrows SELL crosses (EMA 9 below EMA 21).
