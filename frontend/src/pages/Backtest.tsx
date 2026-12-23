@@ -165,7 +165,7 @@ function RunForm({ onRun }: { onRun: (id: string) => void }) {
   const [symbols, setSymbols] = useState<string[]>(params.get("symbol") ? [params.get("symbol")!.toUpperCase()] : []);
   const [capital, setCapital] = useState<string>("");
   const [period, setPeriod] = useState<"years" | "dates">("years");
-  const [years, setYears] = useState(10);
+  const [years, setYears] = useState(1);
   const [from, setFrom] = useState(""), [to, setTo] = useState("");
   const [extra, setExtra] = useState({ walkForward: false, sensitivity: false });
   const [dirty, setDirty] = useState(false);
@@ -235,7 +235,7 @@ function RunForm({ onRun }: { onRun: (id: string) => void }) {
             {(["years", "dates"] as const).map((k) => <button key={k} type="button" aria-pressed={period === k} onClick={() => setPeriod(k)} className={`rounded-md px-2 py-1 ${period === k ? "bg-raised text-fg" : "text-muted"}`}>{k === "years" ? "Last years" : "Dates"}</button>)}
           </div>
           {period === "years" ? (
-            <select value={years} onChange={(e) => setYears(Number(e.target.value))} className={`w-full ${field}`} aria-label="Years">{[3, 5, 7, 10].map((y) => <option key={y} value={y}>{y} years</option>)}</select>
+            <select value={years} onChange={(e) => setYears(Number(e.target.value))} className={`w-full ${field}`} aria-label="Years">{[1, 3, 5, 7, 10].map((y) => <option key={y} value={y}>{y} years</option>)}</select>
           ) : (
             <div className="flex gap-2"><input type="date" aria-label="From" value={from} onChange={(e) => setFrom(e.target.value)} className={`w-full ${field}`} /><input type="date" aria-label="To" value={to} onChange={(e) => setTo(e.target.value)} className={`w-full ${field}`} /></div>
           )}

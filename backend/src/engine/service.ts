@@ -23,7 +23,7 @@ import { configParams, mergeParams, STRATEGIES, strategyById } from "./strategie
 import { rankStrategies, type CompareRow, type RankRow } from "./leaderboard.js";
 import { explainStock, runScan, type ScanInput, type ScanResult } from "./scan.js";
 import { momentumTable, type MomentumRow } from "./strategies/momentum.js";
-import { EMA_CROSS_STRATEGIES, emaCrossDowns } from "./strategies/momentum-swing.js";
+import { EMA_CROSS_STRATEGIES, emaCrossDowns, emaCrossUps } from "./strategies/momentum-swing.js";
 import { completeWeeks } from "./strategies/weekly.js";
 import { fundamentalsFor, longTermMetrics, technicalSnapshot } from "./analysis.js";
 import { adx, atr, ema, macd, rsi, sma } from "./indicators.js";
@@ -571,12 +571,15 @@ export class Engine {
     const scanned = this.scan?.markers.get(symbol) ?? [];
     // weekly candles are dated by their last day; a marker goes on the week that contains it
     const weekOf = (day: number) => { for (let k = from; k < n; k++) if (b.day[k] >= day && (k === from || b.day[k - 1] < day)) return b.day[k]; return null; };
-    const scannedMarks = scanned.filter((x) => x.day >= firstDay).map((x) => {
+    const scannedMarks = scanned.filter((x) => x.day >= firstDay && !EMA_CROSS_STRATEGIES.some((e) => e.id === x.strategyId)).map((x) => {
       const day = tf === "1W" ? weekOf(x.day) : x.day;
       return day == null ? null : { time: dayMs(day), day: dayToIso(x.day), strategyId: x.strategyId, action: x.action, reason: x.reason };
     }).filter((x): x is NonNullable<typeof x> => x != null);
     // every bearish EMA cross is a SELL signal, held or not (the same rule as the SELL alerts)
-    const crossMarks = tf === "1D" ? EMA_CROSS_STRATEGIES.flatMap((x) => emaCrossDowns(b, x.fast, x.slow).filter((i) => i >= from).map((i) => ({ time: dayMs(b.day[i]), day: dayToIso(b.day[i]), strategyId: x.id, action: "SELL" as const, reason: `${x.fast} EMA crossed below the ${x.slow} EMA` }))) : [];
+    const crossMarks = tf === "1D" ? EMA_CROSS_STRATEGIES.flatMap((x) => [
+      ...emaCrossUps(b, x.fast, x.slow).filter((i) => i >= from).map((i) => ({ time: dayMs(b.day[i]), day: dayToIso(b.day[i]), strategyId: x.id, action: "BUY" as const, reason: `${x.fast} EMA crossed above the ${x.slow} EMA` })),
+      ...emaCrossDowns(b, x.fast, x.slow).filter((i) => i >= from).map((i) => ({ time: dayMs(b.day[i]), day: dayToIso(b.day[i]), strategyId: x.id, action: "SELL" as const, reason: `${x.fast} EMA crossed below the ${x.slow} EMA` })),
+    ]) : [];
     const markers = [...scannedMarks, ...crossMarks].sort((a, c) => a.time - c.time);
     const levels = (this.scan?.positions ?? []).filter((p) => p.symbol === symbol).map((p) => ({ strategyId: p.strategyId, kind: "position" as const, entry: p.entry, stop: p.stop, target1: p.target1, target2: p.target2 }));
     for (const sg of this.scan?.signals ?? []) {
@@ -616,8 +619,6 @@ export class Engine {
     const to = Math.min(b.length - 1, indexAt(lastDay) + 30);
     const slice = <T extends ArrayLike<number>>(a: T) => Array.from(a).slice(from, to + 1).map((v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null));
     const names = Object.fromEntries(STRATEGIES.map((x) => [x.id, x.name]));
-    const emaTraded = new Set([...trades.map((t) => t.strategyId), ...open.map((o) => o.strategyId)]);
-    const sellCrosses = EMA_CROSS_STRATEGIES.filter((x) => emaTraded.has(x.id)).flatMap((x) => emaCrossDowns(b, x.fast, x.slow).filter((i) => i >= from && i <= to).map((i) => ({ time: dayMs(b.day[i]), date: dayToIso(b.day[i]), strategyId: x.id, reason: `${x.fast} EMA crossed below the ${x.slow} EMA` })));
     const byId = new Map<string, typeof trades>();
     for (const t of trades) byId.set(t.positionId, [...(byId.get(t.positionId) ?? []), t]);
     const positions = [...byId.entries()].map(([positionId, list]) => {
@@ -647,7 +648,7 @@ export class Engine {
       candles: barsToCandles(b).slice(from, to + 1),
       ema9: slice(ema(b.c, 9)), ema20: slice(ema(b.c, 20)), ema21: slice(ema(b.c, 21)), ema50: slice(ema(b.c, 50)),
       sma9: slice(sma(b.c, 9)), sma21: slice(sma(b.c, 21)), sma50: slice(sma(b.c, 50)), sma200: slice(sma(b.c, 200)),
-      positions, sellCrosses,
+      positions,
     };
   }
 
