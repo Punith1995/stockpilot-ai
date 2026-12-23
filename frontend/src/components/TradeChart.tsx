@@ -4,13 +4,9 @@ import { api } from "../lib/api";
 import { StrategyDot } from "../lib/strategies";
 import { ErrorLine } from "./AdminNote";
 import { Icon } from "./Icon";
-import { candleDate, PriceChart, type Line, type TradeMark } from "./PriceChart";
-import { OVERLAYS, type Overlay } from "./overlays";
+import { StockChart } from "./StockChart";
 import { Empty, Select, fmt, tone } from "./ui";
 import type { BacktestChart, BacktestTradePosition, BacktestView } from "../types";
-
-/** The two averages each EMA strategy trades on, drawn like the 1-hour chart. */
-const PAIRS: Record<string, [Overlay, Overlay]> = { "swing-improved": ["ema20", "ema50"], "ema-daily-9-21": ["ema9", "ema21"] };
 
 /** Short words for why a sell happened, for the arrow labels. */
 export function exitWord(reason: string): string {
@@ -53,47 +49,6 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
   const cur: BacktestTradePosition | undefined = positions[sel];
 
 
-  const pair: [Overlay, Overlay] = PAIRS[cur?.strategyId ?? positions[0]?.strategyId ?? ""] ?? PAIRS["swing-improved"];
-  // the test period, from its first day (the warm-up before it is left out)
-  const [hidden, setHidden] = useState<string[]>([]);
-  const view = useMemo(() => {
-    if (!d || !d.candles.length) return null;
-    const from = r.run.from.slice(0, 10);
-    const k = Math.max(0, d.candles.findIndex((c) => candleDate(c.time) >= from));
-    const candles = d.candles.slice(k);
-    return {
-      candles,
-      dates: candles.map((c) => candleDate(c.time)),
-      a: (d[pair[0] as keyof BacktestChart] as (number | null)[]).slice(k),
-      b: (d[pair[1] as keyof BacktestChart] as (number | null)[]).slice(k),
-    };
-  }, [d, pair, r.run.from]);
-  const lines: Line[] = useMemo(() => (view ? pair.flatMap((k, n) => hidden.includes(k) ? [] : [{ name: OVERLAYS[k].label, color: OVERLAYS[k].color, width: OVERLAYS[k].width, values: n === 0 ? view.a : view.b }]) : []), [view, pair, hidden]);
-  // candle index of a date in the window, or -1 when the date is outside it
-  const at = useMemo(() => (iso: string) => {
-    const dates = view?.dates ?? [];
-    if (!dates.length || iso < dates[0] || iso > dates[dates.length - 1]) return -1;
-    let lo = 0, hi = dates.length - 1;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < iso) lo = m + 1; else hi = m; }
-    return lo;
-  }, [view]);
-  // one BUY per trade, and one SELL per trade: its final exit (stop, target, EMA cross down, or time)
-  const marks: TradeMark[] = useMemo(() => {
-    if (!view) return [];
-    const out: TradeMark[] = [];
-    positions.forEach((p, k) => {
-      const on = k === sel;
-      const bi = at(p.entryDate);
-      if (bi >= 0) out.push({ time: view.candles[bi].time, side: "buy", text: on ? `Buy ${px(p.entryPrice)}` : "B", strong: on });
-      const last = p.exits[p.exits.length - 1];
-      const si = last ? at(last.date) : -1;
-      if (last && si >= 0) out.push({ time: view.candles[si].time, side: "sell", text: on ? `Sell ${px(last.price)} (${exitWord(last.reason)})` : "S", strong: on });
-    });
-    return out;
-  }, [view, positions, sel, at]);
-
-  const height = typeof window !== "undefined" && window.innerWidth < 640 ? 360 : 460;
-  if (!traded.length) return null;
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
@@ -110,15 +65,7 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
 
       {!symbol ? <Empty>Choose a stock, or tap a stock in the trades below.</Empty> : q.isLoading ? <p className="py-20 text-center text-sm text-muted">Loading {symbol}…</p> : q.error ? <ErrorLine error={q.error} /> : d && (
         <>
-          <div className="mb-2 flex flex-wrap gap-1.5 text-xs">
-            {pair.map((k) => (
-              <button key={k} type="button" aria-pressed={!hidden.includes(k)} onClick={() => setHidden(hidden.includes(k) ? hidden.filter((x) => x !== k) : [...hidden, k])}
-                className={`inline-flex items-center gap-1.5 rounded-chip border px-2 py-1 ${hidden.includes(k) ? "border-line/60 text-dim" : "border-line bg-raised text-fg"}`}>
-                <span className="h-0.5 w-3 rounded" style={{ background: OVERLAYS[k].color }} aria-hidden="true" />{OVERLAYS[k].label}
-              </button>
-            ))}
-          </div>
-          <PriceChart candles={view?.candles ?? []} lines={lines} tradeMarks={marks} height={height} />
+          <StockChart symbol={symbol} strategy={cur?.strategyId} />
 
           <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted" aria-label="Chart key">
             <li className="inline-flex items-center gap-1"><span className="text-up" aria-hidden="true">▲</span>Buy (B)</li>

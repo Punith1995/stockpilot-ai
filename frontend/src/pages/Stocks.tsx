@@ -10,8 +10,8 @@ import { Icon } from "../components/Icon";
 import { SymbolSearch } from "../components/SymbolSearch";
 import { SignalCard } from "../components/SignalCard";
 import { WatchButton } from "../components/WatchButton";
-import { COLORS, PriceChart } from "../components/PriceChart";
-import type { ChartData, Check, Group, StockReport, StockRow, StrategyStatus } from "../types";
+import { StockChart } from "../components/StockChart";
+import type { Check, Group, StockReport, StockRow, StrategyStatus } from "../types";
 
 export function Stocks() {
   const [params, setParams] = useSearchParams();
@@ -41,7 +41,6 @@ function CheckRow({ c }: { c: Check | { label: string; pass: boolean | null } })
 
 function Report({ symbol, onClose }: { symbol: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ["stock", symbol], queryFn: () => api<StockReport>(`/engine/stock/${encodeURIComponent(symbol)}`), retry: false, staleTime: 5 * 60_000 });
-  const chart = useQuery({ queryKey: ["chart", symbol, "1D"], queryFn: () => api<ChartData>(`/engine/chart/${encodeURIComponent(symbol)}?tf=1D`), retry: false, staleTime: 5 * 60_000 });
   const board = useLeaderboard().data?.board ?? null;
   const live = useLive([symbol]);
   const lp = live.data?.prices[symbol];
@@ -62,7 +61,7 @@ function Report({ symbol, onClose }: { symbol: string; onClose: () => void }) {
             <Figure label="Momentum score" value={m?.score != null ? fmt.n(m.score, 1) : "—"} />
             <Figure label="52-week high" value={t ? `${fmt.inr(t.high52)} (${fmt.pct(t.fromHigh52Pct, 1)})` : "—"} />
           </div>
-          {chart.data && <PriceChart candles={chart.data.candles.slice(-160)} lines={[{ name: "SMA 50", color: COLORS.blue, values: chart.data.sma50.slice(-160), width: 1 }, { name: "SMA 200", color: COLORS.grey, values: chart.data.sma200.slice(-160) }]} markers={chart.data.markers} height={240} />}
+          <StockChart symbol={symbol} />
 
           {fresh.length > 0 && <div className="grid gap-3 lg:grid-cols-2">{fresh.map((s) => <SignalCard key={s.key} s={s} board={board} />)}</div>}
           {r.positions.map((p) => (
