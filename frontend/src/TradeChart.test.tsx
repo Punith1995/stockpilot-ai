@@ -4,19 +4,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { exitWord, TradeChart } from "./components/TradeChart";
 import type { BacktestChart, BacktestView, Candle } from "./types";
 
-// jsdom has no canvas: record what the trade chart asks the chart library to draw instead
-const drawn = vi.hoisted(() => ({ markers: [] as { text: string; shape: string }[][], lines: [] as { title: string; price: number }[], ranges: [] as { from: number; to: number }[] }));
-vi.mock("lightweight-charts", () => {
-  const series = () => ({ setData: vi.fn(), setMarkers: (m: { text: string; shape: string }[]) => drawn.markers.push(m), createPriceLine: (l: { title: string; price: number }) => drawn.lines.push(l) });
-  let range = { from: 0, to: 100 };
-  const timeScale = { fitContent: vi.fn(), getVisibleLogicalRange: () => range, setVisibleLogicalRange: (r: { from: number; to: number }) => { range = r; drawn.ranges.push(r); }, subscribeVisibleLogicalRangeChange: vi.fn() };
-  return {
-    ColorType: { Solid: "solid" },
-    createChart: () => ({
-      addCandlestickSeries: series, addLineSeries: series, addHistogramSeries: series,
-      priceScale: () => ({ applyOptions: vi.fn() }), timeScale: () => timeScale, subscribeCrosshairMove: vi.fn(), applyOptions: vi.fn(), remove: vi.fn(),
-    }),
-  };
+// the shared stock chart is tested on its own; here it is a stub that shows which stock and strategy it was given
+vi.mock("./components/StockChart", async () => {
+  const { createElement } = await import("react");
+  return { StockChart: (p: { symbol: string; strategy?: string }) => createElement("div", { "data-testid": "stock-chart", "data-symbol": p.symbol, "data-strategy": p.strategy ?? "" }) };
 });
 
 const day = (k: number) => Date.UTC(2026, 0, 1 + k) - 19_800_000; // IST midnight of 1 Jan 2026 + k days
@@ -50,13 +41,11 @@ describe("trade chart", () => {
     expect(within(card).getByText(/Trade 1 of 2: Pullback/)).toBeInTheDocument();
     expect(within(card).getByText(/on 31 Jan 2026, 20 shares, target 1/)).toBeInTheDocument();
     expect(within(card).getByText(/trailing stop/)).toBeInTheDocument();
-    // one BUY and one SELL per trade: the chosen trade is labelled with its prices, the other one is a plain B and S
-    const texts = drawn.markers[drawn.markers.length - 1].map((m) => m.text);
-    expect(texts).toEqual(["Buy 121.00", "Sell 135.00 (trailing stop)", "B", "S"]);
+    // the trade's chart is the shared stock chart, for this stock
+    expect(screen.getByTestId("stock-chart")).toHaveAttribute("data-symbol", "TCS");
     // next trade
     fireEvent.click(within(card).getByRole("button", { name: /Next/ }));
     expect(await within(card).findByText(/Trade 2 of 2: Crossover/)).toBeInTheDocument();
-    expect(drawn.markers[drawn.markers.length - 1].map((m) => m.text)).toEqual(["B", "S", "Buy 171.00", "Sell 165.00 (stop)"]);
     // another stock
     fireEvent.change(screen.getByRole("combobox", { name: "Stock" }), { target: { value: "INFY" } });
     expect(onPick).toHaveBeenCalledWith({ symbol: "INFY" });
