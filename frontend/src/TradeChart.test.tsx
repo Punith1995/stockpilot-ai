@@ -26,7 +26,6 @@ const flat = candles.map(() => 100);
 const chart: BacktestChart = {
   symbol: "TCS", name: "Tata Consultancy Services Ltd.", sector: "IT", from: "2016-01-01", to: "2026-12-11", note: null, candles,
   ema9: flat, ema20: flat, ema21: flat, ema50: flat, sma9: flat, sma21: flat, sma50: flat, sma200: flat,
-  sellCrosses: [],
   positions: [
     { positionId: "P1", strategyId: "ema-improved", strategyName: "EMA 20/50 crossover", tag: "Pullback", open: false, entryDate: iso(20), entryPrice: 121, qty: 40, initialStop: 115, target1: 130, target2: 139,
       exits: [{ date: iso(30), price: 130, qty: 20, reason: "target", netPnl: 170 }, { date: iso(40), price: 135, qty: 20, reason: "trailing stop", netPnl: 270 }], netPnl: 440, returnPct: 9.1, daysHeld: 20 },
@@ -42,7 +41,7 @@ describe("trade chart", () => {
       .toEqual(["stop", "target 1", "target 2", "trailing stop", "time", "rebalance", "exit rule"]);
   });
 
-  it("draws every buy and sell, labels the chosen trade with its prices, lines and zoom, and steps between trades", async () => {
+  it("draws one buy and one sell per trade, labels the chosen trade with its prices, and steps between trades", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(chart), { status: 200, headers: { "Content-Type": "application/json" } })));
     const onPick = vi.fn();
@@ -51,21 +50,13 @@ describe("trade chart", () => {
     expect(within(card).getByText(/Trade 1 of 2: Pullback/)).toBeInTheDocument();
     expect(within(card).getByText(/on 31 Jan 2026, 20 shares, target 1/)).toBeInTheDocument();
     expect(within(card).getByText(/trailing stop/)).toBeInTheDocument();
-    // markers: the chosen trade is labelled with prices, the other one is a plain B and S
+    // one BUY and one SELL per trade: the chosen trade is labelled with its prices, the other one is a plain B and S
     const texts = drawn.markers[drawn.markers.length - 1].map((m) => m.text);
-    expect(texts).toEqual(["Buy 121.00", "Sell 130.00 (target 1)", "Sell 135.00 (trailing stop)", "B", "S"]);
-    expect(drawn.lines.slice(-4).map((l) => [l.title, l.price])).toEqual([["buy", 121], ["stop", 115], ["target 1", 130], ["target 2", 139]]);
-    const zoomed = drawn.ranges[drawn.ranges.length - 1];
-    expect(zoomed.from).toBeLessThan(20);
-    expect(zoomed.to).toBeGreaterThan(40);
-    // zoom buttons
-    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    const z = drawn.ranges[drawn.ranges.length - 1];
-    expect(z.to - z.from).toBeLessThan(zoomed.to - zoomed.from);
+    expect(texts).toEqual(["Buy 121.00", "Sell 135.00 (trailing stop)", "B", "S"]);
     // next trade
     fireEvent.click(within(card).getByRole("button", { name: /Next/ }));
     expect(await within(card).findByText(/Trade 2 of 2: Crossover/)).toBeInTheDocument();
-    expect(drawn.markers[drawn.markers.length - 1].map((m) => m.text)).toEqual(["B", "S", "S", "Buy 171.00", "Sell 165.00 (stop)"]);
+    expect(drawn.markers[drawn.markers.length - 1].map((m) => m.text)).toEqual(["B", "S", "Buy 171.00", "Sell 165.00 (stop)"]);
     // another stock
     fireEvent.change(screen.getByRole("combobox", { name: "Stock" }), { target: { value: "INFY" } });
     expect(onPick).toHaveBeenCalledWith({ symbol: "INFY" });

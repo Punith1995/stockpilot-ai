@@ -17,7 +17,7 @@
  * trade is closed after 10 trading days at the latest, and earlier when the stock drops out of the top
  * 40 or fails a filter (for example the 9-day SMA falling below the 21-day SMA).
  */
-import { adx, atr, avgPrior, crossedBelow, ema, rollingMax, rsi } from "../indicators.js";
+import { adx, atr, avgPrior, crossedAbove, crossedBelow, ema, rollingMax, rsi } from "../indicators.js";
 import { membersOf, swingStrategy, type Evaluation } from "../strategy.js";
 import type { Bars, Check, Dataset } from "../types.js";
 import { fmt, marketCtx, pct } from "./market.js";
@@ -284,6 +284,14 @@ export const EMA_CROSS_STRATEGIES = [
   { id: "swing-improved", fast: 20, slow: 50 },
   { id: "ema-daily-9-21", fast: 9, slow: 21 },
 ] as const;
+
+/** Indexes of the candles on which the fast EMA crosses above the slow EMA (a BUY cross). */
+export function emaCrossUps(b: Bars, fast: number, slow: number): number[] {
+  const e1 = ema(b.c, fast), e2 = ema(b.c, slow);
+  const out: number[] = [];
+  for (let i = slow; i < b.length; i++) if (crossedAbove(e1, e2, i)) out.push(i);
+  return out;
+}
 
 /**
  * Indexes of the candles on which the fast EMA crosses below the slow EMA (a SELL cross). The same cross the

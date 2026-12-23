@@ -190,6 +190,4 @@ export interface BacktestChart {
   symbol: string; name: string | null; sector: string | null; from: string | null; to: string; note: string | null;
   candles: Candle[]; ema9: Series; ema20: Series; ema21: Series; ema50: Series; sma9: Series; sma21: Series; sma50: Series; sma200: Series;
   positions: BacktestTradePosition[];
-  /** Every bearish EMA cross of the strategies traded in this stock, in the chart's range (SELL signals). */
-  sellCrosses: { time: number; date: string; strategyId: string; reason: string }[];
 }

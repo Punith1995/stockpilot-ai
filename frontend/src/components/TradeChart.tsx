@@ -4,14 +4,13 @@ import { api } from "../lib/api";
 import { StrategyDot } from "../lib/strategies";
 import { ErrorLine } from "./AdminNote";
 import { Icon } from "./Icon";
-import { candleDate, COLORS, PriceChart, type Focus, type Line, type PriceLevel, type TradeMark } from "./PriceChart";
+import { candleDate, PriceChart, type Line, type TradeMark } from "./PriceChart";
 import { OVERLAYS, type Overlay } from "./overlays";
 import { Empty, Select, fmt, tone } from "./ui";
 import type { BacktestChart, BacktestTradePosition, BacktestView } from "../types";
 
-/** The averages each strategy uses, shown by default. */
-const DEFAULT_OVERLAYS: Record<string, Overlay[]> = { "mfm-original": ["sma50", "sma200"], "mfm-improved": ["sma50", "sma200"], "swing-improved": ["sma9", "sma21"] };
-const CHOICES: Overlay[] = ["sma9", "sma21", "ema20", "ema50", "sma50", "sma200", "ema9", "ema21"];
+/** The two averages each EMA strategy trades on, drawn like the 1-hour chart. */
+const PAIRS: Record<string, [Overlay, Overlay]> = { "swing-improved": ["ema20", "ema50"], "ema-daily-9-21": ["ema9", "ema21"] };
 
 /** Short words for why a sell happened, for the arrow labels. */
 export function exitWord(reason: string): string {
@@ -31,9 +30,8 @@ const dateText = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLo
 const px = (n: number) => fmt.inr(n);
 
 /**
- * The chart of one stock a backtest traded: candles, moving averages, a green arrow on every buy and a red
- * arrow on every sell (partial sells included). The chosen trade is labelled with its prices and drawn
- * with its buy, stop and target lines, and the chart zooms to it.
+ * The chart of one stock a backtest traded: the EMA pair of its strategy, a BUY arrow on each trade's entry and
+ * one SELL arrow on each trade's final exit, for the last year. The chosen trade is shown below the chart.
  */
 export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestView; pick: { symbol: string; positionId?: string } | null; onPick: (p: { symbol: string; positionId?: string }) => void }) {
   const traded = useMemo(() => {
@@ -45,7 +43,6 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
   const symbol = pick?.symbol ?? null;
   const q = useQuery({ queryKey: ["bt-chart", id, symbol], queryFn: () => api<BacktestChart>(`/engine/jobs/${id}/chart/${encodeURIComponent(symbol!)}`), enabled: !!symbol, retry: false, staleTime: Infinity });
   const d = q.data;
-  const [overlays, setOverlays] = useState<Overlay[]>(() => [...new Set(r.strategies.flatMap((s) => DEFAULT_OVERLAYS[s.id] ?? ["ema20", "ema50"]))]);
   const positions = d?.positions ?? [];
   const [sel, setSel] = useState(0);
   useEffect(() => {
@@ -55,50 +52,47 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
   }, [d, pick?.positionId]);
   const cur: BacktestTradePosition | undefined = positions[sel];
 
-  // candle index of a date (the first candle on or after it)
-  const indexOf = useMemo(() => {
-    const dates = d?.candles.map((c) => candleDate(c.time)) ?? [];
-    return (iso: string) => { let lo = 0, hi = dates.length - 1; if (!dates.length || iso > dates[hi]) return -1; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < iso) lo = m + 1; else hi = m; } return lo; };
-  }, [d]);
 
-  const lines: Line[] = useMemo(() => (d ? overlays.map((k) => ({ name: OVERLAYS[k].label, color: OVERLAYS[k].color, width: OVERLAYS[k].width, values: d[k as keyof BacktestChart] as (number | null)[] })) : []), [d, overlays]);
+  // the 1-year window ending at the last candle, like the 1-hour chart
+  const pair: [Overlay, Overlay] = PAIRS[cur?.strategyId ?? positions[0]?.strategyId ?? ""] ?? PAIRS["swing-improved"];
+  const view = useMemo(() => {
+    if (!d || !d.candles.length) return null;
+    const end = candleDate(d.candles[d.candles.length - 1].time);
+    const start = new Date(`${end}T00:00:00Z`);
+    start.setUTCFullYear(start.getUTCFullYear() - 1);
+    const from = start.toISOString().slice(0, 10);
+    const k = Math.max(0, d.candles.findIndex((c) => candleDate(c.time) >= from));
+    const candles = d.candles.slice(k);
+    return {
+      candles,
+      dates: candles.map((c) => candleDate(c.time)),
+      a: (d[pair[0] as keyof BacktestChart] as (number | null)[]).slice(k),
+      b: (d[pair[1] as keyof BacktestChart] as (number | null)[]).slice(k),
+    };
+  }, [d, pair]);
+  const lines: Line[] = useMemo(() => (view ? pair.map((k, n) => ({ name: OVERLAYS[k].label, color: OVERLAYS[k].color, width: OVERLAYS[k].width, values: n === 0 ? view.a : view.b })) : []), [view, pair]);
+  // candle index of a date in the window, or -1 when the date is outside it
+  const at = useMemo(() => (iso: string) => {
+    const dates = view?.dates ?? [];
+    if (!dates.length || iso < dates[0] || iso > dates[dates.length - 1]) return -1;
+    let lo = 0, hi = dates.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < iso) lo = m + 1; else hi = m; }
+    return lo;
+  }, [view]);
+  // one BUY per trade, and one SELL per trade: its final exit (stop, target, EMA cross down, or time)
   const marks: TradeMark[] = useMemo(() => {
-    if (!d) return [];
+    if (!view) return [];
     const out: TradeMark[] = [];
-    const soldOn = new Set(positions.flatMap((p) => p.exits.map((x) => x.date)));
     positions.forEach((p, k) => {
       const on = k === sel;
-      const bi = indexOf(p.entryDate);
-      if (bi >= 0) out.push({ time: d.candles[bi].time, side: "buy", text: on ? `Buy ${px(p.entryPrice)}` : "B", strong: on });
-      for (const x of p.exits) {
-        const si = indexOf(x.date);
-        if (si >= 0) out.push({ time: d.candles[si].time, side: "sell", text: on ? `Sell ${px(x.price)} (${exitWord(x.reason)})` : "S", strong: on });
-      }
+      const bi = at(p.entryDate);
+      if (bi >= 0) out.push({ time: view.candles[bi].time, side: "buy", text: on ? `Buy ${px(p.entryPrice)}` : "B", strong: on });
+      const last = p.exits[p.exits.length - 1];
+      const si = last ? at(last.date) : -1;
+      if (last && si >= 0) out.push({ time: view.candles[si].time, side: "sell", text: on ? `Sell ${px(last.price)} (${exitWord(last.reason)})` : "S", strong: on });
     });
-    // SELL signals: every bearish EMA cross, unless a trade already sold on that day
-    for (const x of d.sellCrosses ?? []) {
-      const si = indexOf(candleDate(x.time));
-      if (si >= 0 && !soldOn.has(candleDate(x.time))) out.push({ time: d.candles[si].time, side: "sell", text: "EMA sell" });
-    }
     return out;
-  }, [d, positions, sel, indexOf]);
-  const levels: PriceLevel[] = useMemo(() => {
-    if (!cur) return [];
-    const out: PriceLevel[] = [{ price: cur.entryPrice, color: COLORS.pale, title: "buy" }];
-    if (cur.initialStop != null) out.push({ price: cur.initialStop, color: COLORS.down, title: "stop", dashed: true });
-    if (cur.target1 != null) out.push({ price: cur.target1, color: COLORS.up, title: "target 1", dashed: true });
-    if (cur.target2 != null) out.push({ price: cur.target2, color: COLORS.up, title: "target 2", dashed: true });
-    return out;
-  }, [cur]);
-  const focus: Focus | null = useMemo(() => {
-    if (!d || !cur) return null;
-    const a = indexOf(cur.entryDate);
-    const lastExit = cur.exits.length ? cur.exits[cur.exits.length - 1].date : null;
-    const b = lastExit ? indexOf(lastExit) : d.candles.length - 1;
-    if (a < 0) return null;
-    const span = Math.max(b - a, 1);
-    return { from: Math.max(0, a - Math.max(25, span)), to: Math.min(d.candles.length - 1, (b < 0 ? d.candles.length - 1 : b) + Math.max(12, Math.round(span / 2))) };
-  }, [d, cur, indexOf]);
+  }, [view, positions, sel, at]);
 
   const height = typeof window !== "undefined" && window.innerWidth < 640 ? 360 : 460;
   if (!traded.length) return null;
@@ -118,23 +112,11 @@ export function TradeChart({ id, r, pick, onPick }: { id: string; r: BacktestVie
 
       {!symbol ? <Empty>Choose a stock, or tap a stock in the trades below.</Empty> : q.isLoading ? <p className="py-20 text-center text-sm text-muted">Loading {symbol}…</p> : q.error ? <ErrorLine error={q.error} /> : d && (
         <>
-          <div className="mb-2 flex flex-wrap gap-1.5 text-xs">
-            {CHOICES.map((k) => (
-              <button key={k} type="button" aria-pressed={overlays.includes(k)} onClick={() => setOverlays(overlays.includes(k) ? overlays.filter((x) => x !== k) : [...overlays, k])}
-                className={`inline-flex items-center gap-1.5 rounded-chip border px-2 py-1 ${overlays.includes(k) ? "border-line bg-raised text-fg" : "border-line/60 text-dim"}`}>
-                <span className="h-0.5 w-3 rounded" style={{ background: OVERLAYS[k].color }} aria-hidden="true" />{OVERLAYS[k].label}
-              </button>
-            ))}
-          </div>
-
-          <PriceChart candles={d.candles} lines={lines} tradeMarks={marks} levels={levels} focus={focus} height={height} />
+          <PriceChart candles={view?.candles ?? []} lines={lines} tradeMarks={marks} height={height} />
 
           <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted" aria-label="Chart key">
             <li className="inline-flex items-center gap-1"><span className="text-up" aria-hidden="true">▲</span>Buy (B)</li>
             <li className="inline-flex items-center gap-1"><span className="text-down" aria-hidden="true">▼</span>Sell (S)</li>
-            <li className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4" style={{ background: COLORS.pale }} aria-hidden="true" />Buy price</li>
-            <li className="inline-flex items-center gap-1"><span className="inline-block w-4 border-t border-dashed border-down" aria-hidden="true" />Stop</li>
-            <li className="inline-flex items-center gap-1"><span className="inline-block w-4 border-t border-dashed border-up" aria-hidden="true" />Targets</li>
           </ul>
           {d.note && <p className="mt-2 text-xs text-gold">{d.note}</p>}
 
