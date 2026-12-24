@@ -5,7 +5,7 @@
  * it, and is still above it. SELL (short) alert for the mirror cross. The alert shows on the candle of the cross
  * and on the next candle only. Alerts only: nothing is bought or sold.
  */
-import { crossedAbove, crossedBelow, ema } from "./indicators.js";
+import { atr, crossedAbove, crossedBelow, ema } from "./indicators.js";
 import { dayToMs, istDay } from "./data/bars.js";
 import type { Candle } from "../domain/candles.js";
 
@@ -25,18 +25,40 @@ export const HOURLY_FAST = 9;
 export const HOURLY_SLOW = 21;
 export const HOURLY_WINDOW = 2; // the cross counts on the latest candle or 1 candle before it
 
+/** Stop and targets for a BUY alert, the same ATR rule as the daily EMA strategies (1.5 ATR stop, 1.5R and 3R). */
+export interface HourlyLevels {
+  entry: number; // the latest closed candle's close; the buy is taken at the next candle's open
+  stop: number;
+  stopPct: number; // how far the stop is below the entry, in %
+  target1: number; // sell half here
+  target2: number; // the rest here
+}
+
 export interface HourlyCross {
   alert: "BUY" | "SELL" | null;
   ago: number | null; // 0 = the latest candle, 1 = the candle before; null when there is no cross
   fast: number | null;
   slow: number | null;
   lastCandleTime: number | null;
+  levels: HourlyLevels | null; // only for BUY
+}
+
+/** Levels from the ATR(14) of the closed hourly candles; null when there are not enough candles yet. */
+export function hourlyLevels(candles: Candle[]): HourlyLevels | null {
+  const h = Float64Array.from(candles.map((c) => c.high)), l = Float64Array.from(candles.map((c) => c.low));
+  const c = Float64Array.from(candles.map((x) => x.close));
+  const a = atr(h, l, c, 14)[candles.length - 1];
+  if (!Number.isFinite(a) || a <= 0) return null;
+  const entry = c[c.length - 1];
+  const risk = 1.5 * a;
+  const round = (v: number) => Math.round(v * 100) / 100;
+  return { entry: round(entry), stop: round(entry - risk), stopPct: Math.round((risk / entry) * 1000) / 10, target1: round(entry + 1.5 * risk), target2: round(entry + 3 * risk) };
 }
 
 /** Looks at the closes of the closed hourly candles (oldest first). */
 export function hourlyEmaCross(allCandles: Candle[], now: number = Date.now()): HourlyCross {
   const candles = closedCandles(allCandles, now);
-  const none: HourlyCross = { alert: null, ago: null, fast: null, slow: null, lastCandleTime: null };
+  const none: HourlyCross = { alert: null, ago: null, fast: null, slow: null, lastCandleTime: null, levels: null };
   const n = candles.length;
   if (n < HOURLY_SLOW + HOURLY_WINDOW) return none;
   const close = Float64Array.from(candles.map((c) => c.close));
@@ -44,10 +66,10 @@ export function hourlyEmaCross(allCandles: Candle[], now: number = Date.now()): 
   const i = n - 1;
   const base = { fast: fast[i], slow: slow[i], lastCandleTime: candles[i].time };
   if (fast[i] > slow[i]) {
-    for (let k = 0; k < HOURLY_WINDOW && i - k >= 1; k++) if (crossedAbove(fast, slow, i - k)) return { alert: "BUY", ago: k, ...base };
+    for (let k = 0; k < HOURLY_WINDOW && i - k >= 1; k++) if (crossedAbove(fast, slow, i - k)) return { alert: "BUY", ago: k, ...base, levels: hourlyLevels(candles) };
   }
   if (fast[i] < slow[i]) {
-    for (let k = 0; k < HOURLY_WINDOW && i - k >= 1; k++) if (crossedBelow(fast, slow, i - k)) return { alert: "SELL", ago: k, ...base };
+    for (let k = 0; k < HOURLY_WINDOW && i - k >= 1; k++) if (crossedBelow(fast, slow, i - k)) return { alert: "SELL", ago: k, ...base, levels: null };
   }
   return { ...none, ...base };
 }

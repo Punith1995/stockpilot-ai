@@ -55,3 +55,38 @@ describe("hourly EMA 9/21 chart series", () => {
     expect(s.markers.every((m) => m.strategyId === "ema-hourly-9-21")).toBe(true);
   });
 });
+
+describe("hourly BUY levels", () => {
+  it("gives a stop 1.5 ATR below the close and targets at 1.5R and 3R on a BUY alert", () => {
+    const flat = Array.from({ length: 60 }, () => 100);
+    const down = Array.from({ length: 30 }, (_, i) => 100 - i * 0.5);
+    const up = Array.from({ length: 30 }, (_, i) => 85 + i * 1.5);
+    const cs = candles([...flat, ...down, ...up]);
+    let buy = null;
+    for (let n = 2; n <= cs.length && !buy; n++) {
+      const r = hourlyEmaCross(cs.slice(0, n), cs[n - 1].time + 3600_000 + 60_000);
+      if (r.alert === "BUY") buy = r;
+    }
+    expect(buy).not.toBeNull();
+    const lv = buy!.levels!;
+    expect(lv.entry).toBeGreaterThan(lv.stop);
+    const risk = lv.entry - lv.stop;
+    expect(lv.target1 - lv.entry).toBeCloseTo(1.5 * risk, 1);
+    expect(lv.target2 - lv.entry).toBeCloseTo(3 * risk, 1);
+    expect(lv.stopPct).toBeCloseTo((risk / lv.entry) * 100, 0);
+  });
+  it("has no levels on a SELL alert or when there is no alert", () => {
+    const flat = Array.from({ length: 60 }, () => 100);
+    const up = Array.from({ length: 30 }, (_, i) => 100 + i * 1.5);
+    const dn = Array.from({ length: 30 }, (_, i) => 145 - i * 1.5);
+    const cs = candles([...flat, ...up, ...dn]);
+    expect(hourlyEmaCross(cs.slice(0, 60)).levels).toBeNull();
+    let sell = null;
+    for (let n = 2; n <= cs.length && !sell; n++) {
+      const r = hourlyEmaCross(cs.slice(0, n), cs[n - 1].time + 3600_000 + 60_000);
+      if (r.alert === "SELL") sell = r;
+    }
+    expect(sell).not.toBeNull();
+    expect(sell!.levels).toBeNull();
+  });
+});
